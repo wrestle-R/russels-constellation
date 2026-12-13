@@ -1127,6 +1127,148 @@ def ease_nape(meshes):
     recompute_normals(vertices, normals, faces)
 
 
+def restore_edges(meshes):
+    """Retain the narrow seams and strand highlights lost in light fitting."""
+    band = meshes["Headband"][2][:-2].reshape(-1, 40, 3)
+    arc = abs(np.linspace(-pi / 2, pi / 2, len(band)))
+    for centre in (0.93, 1.04, 1.15):
+        groove = exp(-(((arc - centre) / 0.009) ** 2))
+        edge = exp(-(((arc - centre - 0.013) / 0.008) ** 2))
+        band *= (1 - 0.86 * groove + 0.56 * edge)[:, None, None]
+    for section in np.split(meshes["Headphone shells"][2], 2):
+        rings = section[1:-1].reshape(-1, 164, 3)
+        v = np.linspace(0, 1, len(rings) + 2)[1:-1]
+        for centre, width in [(0.375, 0.023), (0.755, 0.014), (0.187, 0.012)]:
+            groove = exp(-(((v - centre) / width) ** 2))
+            edge = exp(-(((v - centre - width * 1.45) / (width * 0.65)) ** 2))
+            rings *= (1 - 0.88 * groove + 1.14 * edge)[:, None, None]
+    for name in ("Headphone shells", "Headband"):
+        np.minimum(meshes[name][2], 1, out=meshes[name][2])
+
+    # Average across the core strands of each lock. Restore the sheen
+    # along their common curve, preserving dark gaps between locks.
+    positions, _, colours, _ = meshes["Curls"]
+    for span, samples, sides in curl_spans:
+        # Exclude the two cap vertices on each strand.
+        strands = colours[span].reshape(-1, samples * sides + 2, 3)[:, :-2]
+        tuft = strands.reshape(-1, samples, sides, 3)
+        signal = tuft ** (1 / 2.2)
+        crest = gaussian_filter1d(signal.mean(axis=(0, 2, 3)), 1.15)
+        strength = smooth(positions[span, 1].mean(), 0.035, 0.083)
+        highlight = smooth(crest, 0.194, 0.39) * strength
+        dark = 1 - smooth(crest, 0.13, 0.25)
+        signal *= 1 - 0.16 * dark[None, :, None, None]
+        signal += np.array([0.135, 0.128, 0.122]) * highlight[None, :, None, None]
+        tuft[:] = np.minimum(1, signal) ** 2.2
+
+
+def finish_materials(meshes):
+    """Restore details finer than the blur used for multiview lighting.
+
+    These accents follow the actual strand paths, machining and frame rims.
+    They are fixed vertex colours, including when the head is turned over.
+    """
+    def peak(t, centre, width):
+        return exp(-(((t - centre) / width) ** 2))
+
+    def tint(name):
+        return meshes[name][2] ** (1 / 2.2)
+
+    def commit(name, colour):
+        meshes[name][2][:] = np.clip(colour, 0, 1) ** 2.2
+
+    # The broad reflection runs across neighbouring strands perpendicular
+    # to each lock's tangent. Leave the fine flyaways independently lit.
+    curls = tint("Curls")
+    glints = np.random.default_rng(17)
+    # The five core strands and four flyaways share the same guide curve.
+    reflectance = [0.10, 0.18, 0.23, 0.065, 0.11, 0.23, 0.29, 0.40, 0.21]
+    sections = iter(curl_sections)
+    for span, samples, sides in curl_spans:
+        def bundle(values, span=span, samples=samples, sides=sides):
+            sections = values[span].reshape(-1, samples * sides + 2, 3)
+            return sections[:, :-2].reshape(-1, samples, sides, 3)
+
+        path = bundle(meshes["Curls"][0]).mean(axis=(0, 2))
+        tangent = unit(np.gradient(gaussian_filter1d(path, 1, axis=0), axis=0))
+        gloss = peak(tangent @ [-0.32, 0.69, 0.64], 0.01, 0.35)
+        light = smooth(path[:, 1], -0.014, 0.082) * (0.39 + 0.61 * smooth(path[:, 2], -0.105, -0.029))
+        strands = bundle(curls)
+        crest = gaussian_filter1d(strands.mean(axis=(0, 2, 3)), 1.3)
+        shine = light * (0.197 * gloss + 0.136 * smooth(crest, 0.2, 0.43))
+        strands *= (1 - 0.377 * light)[None, :, None, None]
+        strands += shine[None, :, None, None] * [1, 0.87, 0.75]
+        # Thin warm highlights follow the sweep instead of breaking up
+        # across individual triangles on the crown and the far side.
+        crest = peak(tangent @ [-0.43, 0.73, 0.537], 0.05, 0.39)
+        shade = smooth(path[:, 1], 0.003, 0.081) * (0.54 + 0.46 * smooth(path[:, 2], -0.086, -0.006))
+        crest *= sin(np.linspace(0, pi, samples)) ** 0.6
+        stroke = shade * glints.uniform(0.3, 1.2) * (0.35 + 1.5 * crest)
+        start = span.start
+        for strength in reflectance:
+            count, width = next(sections)
+            end = start + count * width
+            strand = curls[start:end].reshape(count, width, 3)
+            strand *= (1 - 0.20 * shade)[:, None, None]
+            strand += (0.71 * strength * stroke)[:, None, None] * [1, 0.785, 0.622]
+            start = end + 2
+    commit("Curls", curls)
+
+    beard = tint("Stubble")
+    hairs = beard.reshape(-1, 18, 3)
+    bright = smooth(hairs.mean(axis=(1, 2)), 0.35, 0.64)
+    hairs *= np.where(bright > 0.1, 1.3, 0.81)[:, None, None]
+    hairs += 0.15 * bright[:, None, None]
+    commit("Stubble", beard)
+
+    frames = tint("Frames")
+    rims = frames.reshape(2, 22, 162, 3)
+    top = smooth(meshes["Frames"][0][:, 1], -0.0092, 0.0112).reshape(rims.shape[:-1])
+    rim = np.arange(22)[None, :, None]
+    glint = peak(rim, 3.5, 1.1) * top + peak(rim, 7.7, 1) * (1 - top)
+    rims *= 0.80
+    rims += ((0.27 + 0.12 * top) * glint)[..., None] * [1, 0.96, 0.93]
+    commit("Frames", frames)
+
+    glass = tint("Amber lenses")
+    for side in np.split(glass, 2):
+        rings = side[1:-1].reshape(-1, 150, 3)
+        rings *= (1 - 0.30 * smooth(np.arange(len(rings)), 27, 38))[:, None, None]
+    commit("Amber lenses", glass)
+
+    # Thin gasket and chamfer on either side of the driver housing.
+    shells = tint("Headphone shells")
+    for side in np.split(shells, 2):
+        rings = side[1:-1].reshape(-1, 164, 3)
+        v = np.linspace(0, 1, len(rings) + 2)[1:-1, None, None]
+        top = (0.48 - 0.46 * cos(np.arange(164) * 2 * pi / 164))[None, :, None]
+        for seam, edge, strength in [(0.754, 0.731, 0.49), (0.381, 0.416, 0.47), (0.184, 0.207, 0.43)]:
+            rings *= 1 - 0.90 * peak(v, seam, 0.018)
+            rings += strength * (0.30 + 0.70 * top) * peak(v, edge, 0.012)
+        rings += 0.145 * top * peak(v, 0.63, 0.11)
+    commit("Headphone shells", shells)
+
+    cushions = tint("Ear cushions")
+    for side in np.split(cushions, 2):
+        rings = side[1:-1].reshape(-1, 164, 3)
+        v = np.linspace(0, 1, len(rings) + 2)[1:-1, None, None]
+        rings *= 1 - 0.86 * peak(v, 0.586, 0.023)
+        rings += 0.15 * peak(v, 0.542, 0.018)
+    commit("Ear cushions", cushions)
+
+    band = tint("Headband")
+    arch = band[:-2].reshape(-1, 40, 3)
+    arc = abs(np.linspace(-pi / 2, pi / 2, len(arch)))[:, None, None]
+    edge = np.arange(40)[None, :, None]
+    arch *= 0.88
+    arch += 0.02 + 0.05 * peak(arc, 0.62, 0.31)
+    arch += 0.17 * peak(edge, 7, 1.2) + 0.11 * peak(edge, 33, 1.25)
+    for groove in (0.93, 1.04, 1.15):
+        arch *= 1 - 0.95 * peak(arc, groove, 0.012)
+        arch += 0.18 * peak(arc, groove + 0.014, 0.008)
+    commit("Headband", band)
+
+
 def export(meshes, path, fill=None, surface=None):
     """Write interoperable glTF solids in meters, with linear vertex colors."""
     model = {
@@ -1234,8 +1376,10 @@ args = parser.parse_args()
 meshes = prepare()
 fill = register(meshes, export, args.refit, finish_contours, fair_surfaces, soften_bust)
 ease_nape(meshes)
+restore_edges(meshes)
 align_front(meshes)
 with Image.open(DATA / "portrait-reference.png") as cutout:
     surface = surface_samples(meshes, np.asarray(cutout.convert("RGBA")), curl_sections)
 fill = relight_surface(meshes, fill, surface, export, args.refit or args.relight)
+finish_materials(meshes)
 export(meshes, DATA / "portrait.glb", fill, surface)
