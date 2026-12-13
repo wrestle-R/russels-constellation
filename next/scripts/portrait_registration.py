@@ -145,3 +145,171 @@ def apply(meshes, grid, spacing, strength, tint):
         correction[neutral] = correction[neutral].mean(axis=1, keepdims=True)
         srgb += correction
         colours[:] = np.rint(srgb.clip(0, 1) ** 2.2 * 65535) / 65535
+
+
+def surface_residual(meshes, frames):
+    """Estimate residual lighting and detail on the visible side of each solid.
+
+    The coarse lattice cannot distinguish the two sides of a rim or a lock
+    of hair from the skin underneath. Accumulate corrections at vertices
+    instead. Use local motion only to align the fine detail of the studies.
+    """
+    import cv2
+
+    cv2.setNumThreads(2)
+    cams = json.loads((ROOT / "app/face/cameras.json").read_text())
+    points = np.vstack([m[0] for m in meshes.values()]) / 0.0002
+    normals = np.vstack([m[1] for m in meshes.values()])
+    rgb = np.vstack([m[2] for m in meshes.values()]) ** (1 / 2.2)
+    total = np.zeros_like(points)
+    count = np.zeros(len(points), dtype="f")
+    crop = crop_ratio(frames)
+    flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    flow.setFinestScale(1)
+    y, x = np.indices((512, 512), dtype="f")
+
+    def read(path):
+        src = cv2.imread(str(path))
+        img = cv2.resize(src, (512, 512), interpolation=cv2.INTER_AREA)
+        return img[:, :, ::-1].astype("f")
+
+    def blur(img, sigma):
+        return cv2.GaussianBlur(img, (0, 0), sigma)
+
+    def gray(img):
+        return cv2.cvtColor(img.astype("uint8"), cv2.COLOR_RGB2GRAY)
+
+    for i, (yaw, pitch, roll, dx, dy, m) in enumerate(cams, 1):
+        r = Rotation.from_euler("ZXY", [roll, pitch, yaw], degrees=True).as_matrix().astype("f")
+        u, v, pz = project(points, r, m, dx, dy, crop)
+        ix = np.rint(u).astype(int).clip(0, 511)
+        iy = np.rint(v).astype(int).clip(0, 511)
+        depth = np.full((512, 512), -990, dtype="f")
+        np.maximum.at(depth, (iy, ix), pz)
+        front = np.einsum("j,kj->k", r[2], normals)
+        gap = maximum_filter(depth, 3)[iy, ix] - pz
+        ids = np.flatnonzero((front > 0.14) & (gap < 13))
+        file = f"angle-{i:02}.png"
+        observed = read(frames / file)
+        study = read(STUDIES / file)
+        a, b = blur(observed, 1.35), blur(study, 1.35)
+        motion = flow.calc(gray(a), gray(b), None)
+        scale = 0.78 / (1 + (np.linalg.norm(motion, axis=2) / 13) ** 2)
+
+        def match(img, motion=motion, scale=scale):
+            return cv2.remap(img, x + motion[..., 0] * scale, y + motion[..., 1] * scale, cv2.INTER_LINEAR)
+
+        # Preserve edge contrast even when neighbouring views disagree by
+        # a few pixels. Only broad lighting follows unaligned observations.
+        delta = 0.32 * (b - a) + 0.68 * (match(b) - a)
+        delta += 0.55 * (match(blur(study, 0.88) - blur(b, 2.6)) - (a - blur(a, 2.6)))
+
+        def at_vertices(img, u=u, v=v, ids=ids):
+            return np.column_stack(
+                [
+                    map_coordinates(ch, (v[ids], u[ids]), order=1, mode="nearest")
+                    for ch in img.transpose(2, 0, 1)
+                ]
+            )
+
+        correction = at_vertices(delta)
+        # Reject silhouettes, wrong correspondences and nearby materials.
+        weight = front[ids] ** 2 / (1 + (gap[ids] / 7) ** 2)
+        weight /= 1 + (correction.mean(1) / 39) ** 2 + (np.ptp(correction, axis=1) / 32) ** 2
+        weight *= np.clip((b[iy[ids], ix[ids]].max(1) - 15) / 14, 0, 1)
+        if i == 2:
+            weight *= 3
+        total[ids] += weight[:, None] * correction.clip(-39, 39)
+        count[ids] += weight
+
+    shift = total / (count[:, None] + 0.42)
+    neutral = np.ptp(rgb, axis=1) < 0.05
+    shift[neutral] = shift[neutral].mean(1, keepdims=True)
+    return np.rint(shift / 0.68 * 2).clip(-127, 127).astype("i1")
+
+
+def tint_surface(meshes, offsets):
+    """Bake a fixed RGB correction, stored in half sRGB levels per vertex."""
+    if offsets.shape != (sum(len(m[0]) for m in meshes.values()), 3):
+        raise ValueError("Mesh topology changed. Run --refit to regenerate the colour corrections.")
+    start = 0
+    for _, _, colours, _ in meshes.values():
+        end = start + len(colours)
+        rgb = colours ** (1 / 2.2) + offsets[start:end].astype("f") / 510
+        colours[:] = np.rint(rgb.clip(0, 1) ** 2.2 * 65535) / 65535
+        start = end
+
+
+def illuminate(meshes, frames, cameras, crop_scale, y_offset=0):
+    import cv2
+
+    cv2.setNumThreads(2)
+    p = np.vstack([m[0] for m in meshes.values()]) / 0.0002
+    normal = np.vstack([m[1] for m in meshes.values()])
+    pigment = np.vstack([m[2] for m in meshes.values()]) ** (1 / 2.2)
+    hessian = np.zeros((len(p), 9, 9), "f")
+    rhs = np.zeros((len(p), 9), "f")
+    tint = np.zeros_like(p)
+
+    def blur(im, sigma):
+        return cv2.GaussianBlur(im, (0, 0), sigma)
+
+    def read(src):
+        a = cv2.imread(str(src))
+        return cv2.resize(a, (512, 512), interpolation=cv2.INTER_AREA)[:, :, ::-1].astype("f")
+
+    for i, (yaw, pitch, roll, dx, dy, m) in enumerate(cameras, 1):
+        r = Rotation.from_euler("ZXY", [roll, pitch, yaw], degrees=True).as_matrix().astype("f")
+        u, v, pz = project(p, r, m, dx, dy, crop_scale)
+        v -= y_offset
+        ix, iy = np.rint(u).astype(int).clip(0, 511), np.rint(v).astype(int).clip(0, 511)
+        depth = np.full((512, 512), -990, dtype="f")
+        np.maximum.at(depth, (iy, ix), pz)
+        front = np.einsum("j,kj->k", r[2], normal)
+        gap = depth[iy, ix] - pz
+        margin = maximum_filter(depth, 3)[iy, ix] - pz
+        ids = np.flatnonzero((front > 0.04) & (gap < 8) & (margin < 22))
+        file = f"angle-{i:02}.png"
+        shot, study = read(frames / file), read(STUDIES / file)
+        a, b = blur(shot, 1.15), blur(study, 1.15)
+        # Keep mid-frequency contrast, without baking a second field of particles.
+        residual = b - a
+        residual += 0.25 * (blur(study, 0.86) - blur(b, 3.2))
+        residual -= 0.12 * (a - blur(a, 3.2))
+        correction = np.column_stack(
+            [map_coordinates(ch, (v[ids], u[ids]), order=1) for ch in residual.transpose(2, 0, 1)]
+        )
+        weight = (0.15 + front[ids] ** 1.3) / (1 + (gap[ids] / 5) ** 2 + (margin[ids] / 13) ** 2)
+        weight *= np.clip((b[iy[ids], ix[ids]].max(1) - 13) / 12, 0.12, 1)
+        weight /= 1 + (correction.mean(1) / 51) ** 2 + (np.ptp(correction, axis=1) / 47) ** 2
+        if i == 2:
+            weight *= 2.8
+        # Real spherical harmonics through degree two, with unit length
+        # per degree. Incident light is expressed in the model frame.
+        x, y, z = r[2]
+        k = np.sqrt(3.0)
+        coeff = np.array(
+            [1, x, y, z, k * x * y, k * y * z, k * z * x, k * 0.5 * (x * x - y * y), 1.5 * z * z - 0.5], "f"
+        )
+        luma = correction.mean(1)
+        hessian[ids] += weight[:, None, None] * np.outer(coeff, coeff)
+        rhs[ids] += (weight * luma.clip(-44, 44))[:, None] * coeff
+        tint[ids] += (correction - luma[:, None]).clip(-16, 16) * weight[:, None]
+    # Regularize the ambient, linear and quadratic lighting terms separately.
+    # Penalize large swings where few views see this part of the surface.
+    count = hessian[:, 0, 0].copy()
+    ambient = 0.12 + 0.016 * count
+    slope = 0.19 + 0.03 * count
+    hessian[:, 0, 0] += ambient
+    for k in (1, 2, 3):
+        hessian[:, k, k] += slope
+    for k in range(4, 9):
+        hessian[:, k, k] += 0.31 + 0.045 * count
+    solution = np.linalg.solve(hessian, rhs[:, :, None])[:, :, 0]
+    direction = solution[:, 1:]
+    direction /= np.maximum(1, np.linalg.norm(direction, axis=1, keepdims=True) / 35)
+    tint /= count[:, None] + 0.5
+    tint[np.ptp(pigment, axis=1) < 0.05] = 0
+    return np.rint((tint + solution[:, 0:1]) * (2 / 0.68)).clip(-127, 127).astype("i1"), np.rint(
+        direction * 3
+    ).astype("i1")
