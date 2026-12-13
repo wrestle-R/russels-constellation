@@ -218,3 +218,84 @@ def hair_colour(x, y, z):
     shadow = smooth(y, 241, 80) * smooth(abs(z + 40), 144, 48)
     mid *= 1 - 0.46 * shadow[:, None]
     return np.clip(1.41 * mid - 14, 4, 216) * (1 - 0.19 * smooth(z, -113, -353))[:, None]
+
+
+def refine_colours(parts):
+    """Robust multiview estimation on the vertices of the finished sculpt.
+
+    Reject samples on the far side and limit the influence of disagreeing
+    observations. One RGB value survives per vertex. No angular colour keys.
+    """
+    import json
+
+    from scipy.ndimage import maximum_filter
+    from scipy.spatial.transform import Rotation
+
+    cameras = json.loads((STUDIES.parents[1] / "app/face/cameras.json").read_text())
+    positions = []
+    normals = []
+    colours = {}
+    weights = []
+    for name, chunks in parts.items():
+        pts, ns, cs, _ = zip(*chunks)
+        pts = np.vstack(pts)
+        positions.append(pts)
+        normals.append(np.vstack(ns))
+        base = np.vstack(cs)
+        if name == "Curls":
+            x, y, z = pts.T
+            # Retain fine strands over the broad light and shade of the curl.
+            base = hair_colour(x, 640 - y, z) * 1.17 + (base - 37) * .77
+        colours[name] = np.clip(base, 0, 255)
+        weight = {
+            "Curls": 0.34,
+            "Head": 0.84,
+            "Amber lenses": 0.36,
+            "Headband": 0.6,
+            "Ear cushions": 0.67,
+            "Headphone shells": 0.82,
+        }.get(name, 0.0)
+        weights.append(np.full(len(base), weight, dtype=np.float32))
+
+    p = np.vstack(positions).astype("f")
+    n = np.vstack(normals).astype("f")
+    base = np.vstack(list(colours.values())).astype("f")
+    prior = np.concatenate(weights)
+    _, y, z = p.T
+    # Preserve recessed detail and the individually registered frontal
+    # features. No reflected hardware can contribute to the orbital skin.
+    head = slice(0, len(colours["Head"]))
+    front = smooth(z[head], 229, 353) * smooth(y[head], -445, -334)
+    prior[head] *= 1 - 0.73 * front
+    prior[head] *= 1 - smooth(y[head], -119, -88) * smooth(y[head], 138, 110) * smooth(z[head], 102, 210)
+    correction = np.zeros_like(base)
+    count = np.full(len(p), 0.6, dtype="f")
+    for index, (yaw, pitch, roll, dx, dy, scale) in enumerate(cameras, 1):
+        r = Rotation.from_euler("ZXY", [roll, pitch, yaw], degrees=True).as_matrix().astype("f")
+        px, py, pz = np.einsum("ij,kj->ik", r, p) * scale
+        scale2 = 1 / (1 - pz / 13500)
+        u = 256 + (px * (512 / 1395) + dx) * scale2
+        v = 256 + (-py * (512 / 1395) + dy) * scale2
+        ix = np.rint(u).astype(int).clip(0, 511)
+        iy = np.rint(v).astype(int).clip(0, 511)
+        depth = np.full((512, 512), -850, dtype="f")
+        np.maximum.at(depth, (iy, ix), pz)
+        depth = maximum_filter(depth, 3)
+        nz = np.einsum("j,kj->k", r[2], n)
+        live = np.where((nz > 0.17) & (depth[iy, ix] - pz < 13) & (prior > 0))[0]
+        obs = sample(index, u[live], v[live])
+        # Use channel ratios as well as luminance to reject unrelated
+        # colours along silhouette edges and around the accessory rims.
+        expected = 0.70 * base[live]
+        delta = obs - expected
+        chroma = delta[:, 0] - delta[:, 2]
+        w = (nz[live] ** 1.4) / (1 + (delta.mean(1) / 37) ** 2 + (chroma / 28) ** 2)
+        w *= smooth(obs.max(1), 16, 32)
+        correction[live] += w[:, None] * delta.clip(-47, 47)
+        count[live] += w
+    updated = base + correction * (prior / (0.70 * count))[:, None]
+    start = 0
+    for name, vertices in zip(parts, positions):
+        colours[name] = updated[start : start + len(vertices)]
+        start += len(vertices)
+    return colours
