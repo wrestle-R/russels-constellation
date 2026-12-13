@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 from numpy import cos, exp, pi, sin, sqrt
 from PIL import Image
+from portrait_registration import recompute_normals
 from portrait_studies import fit_geometry, paint, refine_colours
 from scipy.interpolate import CubicSpline, LinearNDInterpolator, PchipInterpolator
 from scipy.ndimage import gaussian_filter1d, map_coordinates
@@ -922,6 +923,199 @@ def prepare():
     return meshes
 
 
+def finish_contours(meshes):
+    """Preserve the expression and rounded chin across the fitted views."""
+    for name, (vertices, normals, colours, faces) in meshes.items():
+        x, height, z = vertices.T / 0.0002
+        y = 640 - height
+        ax = abs(x)
+        if name in ("Head", "Stubble"):
+            # Round out the underside instead of bringing the beard to a
+            # point. Apply the same movement to the stubble and its roots.
+            jaw = smooth(y, 870, 1020) * smooth(y, 1160, 1105) * smooth(z, 44, 245)
+            x *= 1 + 0.075 * jaw
+            y -= jaw * (4 + 13 * exp(-((x / 109) ** 2)))
+            z += jaw * (8 * exp(-(((ax - 115) / 75) ** 2)) - 4 * exp(-((ax / 60) ** 2)))
+            # Tuck up the corners and roll the lower lip forward.
+            front = smooth(z, 235, 345)
+            smile = front * exp(-(((ax - 129) / 60) ** 2) - ((y - 869) / 42) ** 2)
+            y -= 12 * smile
+            z += 6 * front * exp(-((x / 96) ** 4) - ((y - 892) / 23) ** 2)
+            # Shorten the tip and recess the two nostrils on the underside.
+            tip = smooth(z, 443, 490) * exp(-(((y - 746) / 43) ** 2))
+            opening = exp(-(((ax - 42) / 20) ** 2) - ((z - 441 + 0.47 * (ax - 42)) / 21) ** 2)
+            opening *= smooth(y, 746, 763) * smooth(y, 790, 775)
+            y += 4 * tip - 6 * opening
+            z -= 9 * tip + 3 * opening
+            # Smooth the cut at the neck. No high-frequency colour bands
+            # from the different neck lengths in the low-angle studies.
+            if name == "Head":
+                neck = smooth(y - 0.37 * (z + 112), 1000, 1135) * smooth(z, 211, 118)
+                rings = colours[1:-1].reshape(-1, head.shape[1], 3)
+                softened = gaussian_filter1d(rings, 4, axis=0, mode="nearest")
+                rings[:] = mix(rings, softened, (0.88 * neck[1:-1]).reshape(-1, head.shape[1]))
+            if name == "Stubble":
+                colours[:] = np.minimum(1, colours * 1.65)
+        elif name in ("Frames", "Amber lenses", "Hinges", "Temples", "Bridge"):
+            wrap = smooth(ax, 195, 302) * smooth(z, 161, 285)
+            z -= 8 * wrap
+            x *= 1 - 0.013 * wrap
+            if name == "Amber lenses":
+                colours *= [1.14, 1.10, 1.05]
+                np.minimum(colours, 1, out=colours)
+        elif name in ("Headphone shells", "Ear cushions", "Yokes", "Headband"):
+            z += 9 * smooth(y, 180, 495)
+        else:
+            continue
+        # Match the colour precision seen by the last calibration render.
+        colours[:] = np.rint(colours * 65535) / 65535
+        vertices[:] = xyz(x, 640 - y, z) * 0.0002
+        recompute_normals(vertices, normals, faces)
+
+
+def fair_surfaces(meshes):
+    """Keep manufactured edges smooth after fitting the head and hardware together."""
+    for name, (vertices, normals, colours, faces) in meshes.items():
+        p = vertices / 0.0002
+        x, h, z = p.T
+        if name == "Headband":
+            band = p[:-2].reshape(-1, 40, 3)
+            # Smooth each rail along the arch, retaining the slider detents.
+            t = np.linspace(-np.pi / 2, np.pi / 2, len(band))
+            grooves = np.maximum.reduce(
+                [np.exp(-(((abs(t) - edge) / 0.009) ** 2)) for edge in [0.93, 1.04, 1.15]]
+            )
+            rail = gaussian_filter1d(band, 8.5, axis=0, mode="nearest")
+            fade = smooth(np.abs(t), 1.56, 1.35)
+            band[:] += (rail - band) * fade[:, None, None]
+            band[:, :, 0] -= (np.sin(t) * grooves * 5)[:, None]
+            band[:, :, 1] -= (np.cos(t) * grooves * 5)[:, None]
+            # Bring the band above the crown without lifting the sides.
+            band[:, :, 1] += (7 * np.cos(t) ** 4)[:, None]
+            band[:, :, 0] *= (1.0 - 0.036 * smooth(np.abs(t), 0.74, 1.4))[:, None]
+            p[-2:] = band[[0, -1]].mean(axis=1)
+        elif name in ("Headphone shells", "Ear cushions"):
+            for side in np.split(p, 2):
+                rings = side[1:-1].reshape(-1, 164, 3)
+                # Keep the actual diameters and tilt, suppress the dents from
+                # conflicting poses. Allow more folds on the soft cushions.
+                a = np.arange(164) * (2 * np.pi / 164)
+                basis = np.array([np.ones_like(a), np.sin(a), np.cos(a)]).T
+                ellipse = basis @ (np.linalg.pinv(basis) @ rings)
+                rings[:] += (ellipse - rings) * (0.64 if name == "Headphone shells" else 0.38)
+            z += 3
+            h += 3
+        elif name == "Yokes":
+            z += 3
+            h += 3
+        elif name in ("Head", "Stubble"):
+            # Roll the point under the beard up into a shallower, rounder arc.
+            face = smooth(z, 50, 260)
+            chin = smooth(-h, 283, 427) * face
+            h += chin * (6 + 7 * smooth(abs(x), 116, 0))
+            z += chin * (9 * smooth(abs(x), 54, 96) - 5)
+            x *= 1 + 0.021 * chin
+            # Soften the tip and restore projection to the closed lips.
+            tip = smooth(z, 441, 480) * np.exp(-(((h + 109) / 40) ** 2))
+            z -= 3 * tip
+            h -= 3 * tip
+            z += 6 * face * np.exp(-((x / 102) ** 4) - ((h + 231) / 46) ** 2)
+            if name == "Head":
+                # Terminate the nape on one tilted oval. The final rings
+                # round the cut without a step where it meets the throat.
+                neck = p[1:-1].reshape(-1, head.shape[1], 3)[-79:]
+                a = np.arange(head.shape[1]) * 2 * np.pi / head.shape[1]
+                a -= 0.44 * np.sin(a)
+                t = np.linspace(0, 1, len(neck) + 1)[:-1, None]
+                rad = np.interp(
+                    t, [0, 0.31, 0.51, 0.57, 0.6, 0.64, 1], [0.88, 0.94, 0.99, 1, 0.996, 0.97, 0]
+                )
+                drop = np.interp(t, [0, 0.21, 0.44, 0.55, 0.6, 0.64, 1], [-113, -65, -24, -8, -3, 0, 7])
+                end = np.empty_like(neck)
+                end[:, :, 0] = 257 * rad * np.sin(a)
+                # Lift the throat slightly into the jaw. The front should
+                # meet the cut without a flared point in either profile.
+                throat = 17 * (1 - smooth(t, 0.33, 0.64)) * smooth(np.cos(a), 0.25, 0.90)
+                end[:, :, 2] = -119 + 216 * rad * np.cos(a) + throat
+                end[:, :, 1] = -546 - drop - 0.305 * (end[:, :, 2] + 119)
+                # Blend at the perimeter only. Keep the taper of the fitted throat.
+                neck[:] += (end - neck) * (0.69 * smooth(t, 0, 0.52)[:, :, None])
+                p[-1] = [0, -559, -122]
+                # Gently blend the first rings into the existing nape.
+                neck[:40] += (gaussian_filter1d(neck, 4, axis=0, mode="nearest")[:40] - neck[:40]) * smooth(
+                    t[:40], 0, 0.15
+                )[:, :, None]
+        elif name in ("Frames", "Amber lenses", "Temples", "Hinges", "Bridge"):
+            # Rake the frame towards the temples. Level the lower lens edge.
+            outer = smooth(abs(x), 139, 280) * smooth(z, 104, 322)
+            h += 3 * outer + 3 * smooth(-h, 6, 68) * smooth(z, 184, 294)
+            x *= 1 - 0.016 * outer
+        else:
+            continue
+        vertices[:] = p * 0.0002
+        recompute_normals(vertices, normals, faces)
+
+
+def soften_bust(meshes):
+    """Roll the visible ends of the neck and chin into the underside."""
+    for name in ("Head", "Stubble"):
+        p, n, c, f = meshes[name]
+        x, h, z = (p / 0.0002).T
+        jaw = smooth(-h, 332, 425) * smooth(z, 139, 298)
+        h += 9 * jaw * smooth(abs(x), 107, 0)
+        z -= 5 * jaw * smooth(abs(x), 93, 0)
+        p[:] = xyz(x, h, z) * 0.0002
+        if name == "Head":
+            neck = p[1:-1].reshape(-1, head.shape[1], 3)[-68:]
+            t = np.linspace(0, 1, len(neck) + 1)[:-1, None]
+            # Ease the contour through the perimeter. A shallow, domed
+            # underside continues the neck without a hard crease or flat cap.
+            fall = smooth(t, 0.10, 0.51)
+            soft = gaussian_filter1d(neck, 6, axis=0, mode="nearest")
+            neck[:] += (soft - neck) * (fall * smooth(t, 0.96, 0.64))[:, :, None]
+            neck[:, :, 1] -= 0.0002 * 28 * smooth(t, 0.39, 0.99)
+            # Blend the throat into the oval along one continuous tangent.
+            # The front rings would otherwise pinch in above the lower lip
+            # of the cut, which also creates a false shadow in low views.
+            throat = p[1:-1].reshape(-1, head.shape[1], 3)[-109:]
+            x, h, z = np.moveaxis(throat, -1, 0) / 0.0002
+            along = -h - 0.30 * (z + 119)
+            blend = smooth(np.arange(len(throat))[:, None], 0, 21)
+            front = blend * smooth(z, -64, 81) * smooth(along, 317, 446) * smooth(along, 557, 536)
+            oval = -119 + 216 * np.sqrt(np.clip(1 - (x / 268) ** 2, 0, 1))
+            target = oval + 0.30 * (497 - along)
+            throat[:, :, 2] += 0.0002 * (target - z) * front * 0.94
+            # Gently flare the sides, with a narrower transition at the nape.
+            throat[:, :, 0] *= (
+                1
+                + 0.041 * smooth(along, 438, 538)
+                - 0.028 * blend * smooth(along, 298, 404) * smooth(along, 502, 432)
+            )
+            p[-1, 1] -= 28 * 0.0002
+            tint = c[1:-1].reshape(-1, head.shape[1], 3)[-68:]
+            tint[:] += (gaussian_filter1d(tint, 5, axis=0, mode="nearest") - tint) * fall[:, :, None]
+            # Keep the same colour precision used by the calibration render.
+            tint[:] = np.rint(tint * 65535) / 65535
+        recompute_normals(p, n, f)
+
+
+def ease_nape(meshes):
+    """Ease the hollow between the back of the jaw and the flared neck."""
+    vertices, normals, _, faces = meshes["Head"]
+    x, h, z = vertices.T / 0.0002
+    # Support the neck behind both ears. The top and bottom silhouettes
+    # otherwise cross when the head is seen obliquely from below.
+    rear = smooth(z, -36, -138) * smooth(z, -301, -226)
+    hollow = exp(-(((h + 427) / 53) ** 2))
+    x *= 1 + 0.148 * rear * hollow
+    vertices[:] = xyz(x, h, z) * 0.0002
+    rings = vertices[1:-1].reshape(-1, head.shape[1], 3)
+    blend = (rear * hollow)[1:-1].reshape(rings.shape[:2])
+    fair = gaussian_filter1d(rings, 9, axis=0, mode="nearest")
+    rings[:] = mix(rings, fair, 0.82 * blend)
+    recompute_normals(vertices, normals, faces)
+
+
 def export(meshes, path):
     """Write interoperable glTF solids in meters, with linear vertex colors."""
     model = {
@@ -1003,4 +1197,8 @@ def export(meshes, path):
 
 
 meshes = prepare()
+finish_contours(meshes)
+fair_surfaces(meshes)
+soften_bust(meshes)
+ease_nape(meshes)
 export(meshes, DATA / "portrait.glb")
