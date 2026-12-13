@@ -29,6 +29,7 @@ from numpy import cos, exp, pi, sin, sqrt
 from PIL import Image
 from portrait_registration import recompute_normals, register
 from portrait_studies import fit_geometry, paint, refine_colours
+from portrait_surface import align_front
 from scipy.interpolate import CubicSpline, LinearNDInterpolator, PchipInterpolator
 from scipy.ndimage import gaussian_filter1d, map_coordinates
 from scipy.spatial import cKDTree
@@ -1218,4 +1219,5 @@ args = parser.parse_args()
 meshes = prepare()
 fill = register(meshes, export, args.refit, finish_contours, fair_surfaces, soften_bust)
 ease_nape(meshes)
+align_front(meshes)
 export(meshes, DATA / "portrait.glb", fill)
