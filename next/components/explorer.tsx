@@ -34,12 +34,27 @@ export default function Explorer({
   const [selected, setSelected] = useState("");
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenSupported, setFullscreenSupported] = useState(true);
+  const [fromLocalPortrait, setFromLocalPortrait] = useState(false);
   const [notice, setNotice] = useState("");
   const [command, setCommand] = useState<SceneCommand>({
     type: "reset",
     nonce: 0,
   });
   const { theme } = useTheme();
+  useEffect(() => {
+    // A direct visit and the regular constellation keep their usual 3D link.
+    // Only a local comparison opened from /face returns to the sculpture.
+    if (
+      process.env.NODE_ENV === "development" &&
+      portrait2D &&
+      document.referrer
+    ) {
+      const previous = new URL(document.referrer);
+      setFromLocalPortrait(
+        previous.origin === location.origin && previous.pathname === "/face",
+      );
+    }
+  }, [portrait2D]);
   useEffect(() => {
     let active = true;
     import("../lib/history-storage")
@@ -160,10 +175,12 @@ export default function Explorer({
           {(portraitAvailable || portrait2D) && (
             <Link
               className="portrait-toggle"
-              href={portrait2D ? "/" : "/2D"}
+              href={portrait2D ? (fromLocalPortrait ? "/face" : "/") : "/2D"}
               title={
                 portrait2D
-                  ? "Return to the 3D constellation"
+                  ? fromLocalPortrait
+                    ? "Return to the 3D portrait"
+                    : "Return to the 3D constellation"
                   : "Open the 2D particle portrait"
               }
             >

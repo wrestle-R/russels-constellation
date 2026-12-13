@@ -80,6 +80,54 @@ test("drag, wheel, spin and full vertical rotation return to the same portrait",
   expect(errors).toEqual([]);
 });
 
+test("touch rotates and pinches, including on narrow screens", async ({
+  browser,
+}) => {
+  test.skip(!local, "Requires the private local model");
+  const page = await browser.newPage({
+    viewport: { width: 320, height: 568 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const { capture } = await open(page);
+  const touch = await page.context().newCDPSession(page);
+  const press = (type: "touchStart" | "touchMove" | "touchEnd", xs: number[]) =>
+    touch.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: xs.map((x, id) => ({ x, y: 310, id })),
+    });
+  const front = await capture();
+  await press("touchStart", [99]);
+  await press("touchMove", [243]);
+  await press("touchEnd", []);
+  expect((await capture()).equals(front)).toBe(false);
+  await page.getByLabel("Reset view").tap();
+  expect((await capture()).equals(front)).toBe(true);
+  await press("touchStart", [125, 195]);
+  await press("touchMove", [80, 240]);
+  await press("touchEnd", []);
+  expect((await capture()).equals(front)).toBe(false);
+  await page.getByText("Spin", { exact: true }).tap();
+  await page.getByText("Pause", { exact: true }).tap();
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.getByLabel("Reset view").tap();
+  const frame = page.locator("[data-portrait-frame]");
+  await expect
+    .poll(async () => (await frame.boundingBox())!.height)
+    .toBeGreaterThan(200);
+  const zoom = page.getByLabel("Zoom in", { exact: true });
+  expect((await zoom.boundingBox())!.x).toBeGreaterThan(420);
+  await zoom.tap();
+  await page.getByLabel("Reset view").tap();
+  await page.getByRole("link", { name: "2D" }).tap();
+  await expect(page).toHaveURL(/\/2D$/);
+  const returnToModel = page.getByRole("link", { name: "3D", exact: true });
+  await expect(returnToModel).toHaveAttribute("href", "/face");
+  await returnToModel.tap();
+  await expect(page.getByRole("button", { name: "Spin" })).toBeVisible();
+  await page.close();
+});
+
 test("the downloadable GLB has rigid mesh parts without morphs or image layers", async ({
   request,
 }) => {
