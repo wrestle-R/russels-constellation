@@ -799,6 +799,113 @@ y = 594 + (12 + 7 * (x / 54) ** 2) * sin(a) - 9 * (x / 54) ** 2
 solid("Bridge", xyz(x, y, lens_z(x) + 12 * cos(a)), rgb([104, 89, 82], 1 + 0.22 * cos(a) - 0.23 * sin(a)))
 
 
+def band():
+    u, v = grid(40, 340)
+    a = (v - 0.5) * pi
+    t = u * 2 * pi
+    grooves = np.maximum.reduce([exp(-(((abs(a) - edge) / 0.008) ** 2)) for edge in [0.93, 1.04, 1.15]])
+    rim = 26 * rounded(cos(t)) - 5 * grooves
+    x = (392 + rim) * sin(a)
+    y = 550 - (498 + rim) * cos(a)
+    z = -140 + 56 * rounded(sin(t)) + 66 * cos(a)
+    color = rgb([76, 74, 79], 0.9 + 0.24 * cos(t) - 0.81 * grooves)
+    solid("Headband", xyz(x, y, z), color)
+
+
+def earcup(sign):
+    u, v = grid(164, 138)
+    a = 2 * pi * u
+
+    def section(name, keys):
+        d, r, tone = curve(v, keys)
+        z = 172 * r * sin(a)
+        y = 191 * r * cos(a)
+        x = sign * (d - 0.147 * y + 0.18 * z)
+        pos = xyz(x, 660 + 21 * (1 - sign) / 2 + y + 0.13 * (d - 380), z - 138)
+        glint = exp(-(((d - 414) / 32) ** 2)) * smooth(y, 10, -125)
+        c = rgb([1, 0.98, 1.025], tone * (1 + 0.19 * noise(*pos.transpose(2, 0, 1), 3) + 0.87 * glint))
+        if name == "Ear cushions":
+            folds = sin(72 * a + noise(*pos.transpose(2, 0, 1), 17)) * smooth(r, 0.78, 0.99)
+            pos[..., 2] += 1.4 * folds * sin(a)
+            pos[..., 1] += 1.4 * folds * cos(a)
+            c = rgb(c, 1 + 0.2 * folds)
+        if name == "Headphone shells":
+            # Chamfer and joint between the dark outer shell and cushion.
+            bevel = exp(-(((d - 389) / 3) ** 2))
+            lip = exp(-(((d - 393) / 3.4) ** 2))
+            c = rgb(c, 1 - 0.60 * bevel + 0.41 * lip)
+            # A machined inset around the central grille. Keep a dark
+            # gasket next to the bevel, even when lit edge-on.
+            gasket = exp(-(((v - 0.755) / 0.014) ** 2))
+            edge = exp(-(((v - 0.735) / 0.009) ** 2))
+            pos[..., 0] -= sign * 5 * gasket
+            c = rgb(c, 1 - 0.90 * gasket + 1.38 * edge)
+            c = rgb(c, 1 + 0.37 * exp(-(((d - 452) / 15) ** 2)) * smooth(y, -60, -148))
+        solid(name, pos, c)
+
+    section(
+        "Ear cushions",
+        [
+            [0, 265, 0, 23],
+            [0.12, 265, 0.76, 27],
+            [0.29, 282, 0.96, 44],
+            [0.44, 305, 1, 56],
+            [0.56, 335, 0.995, 46],
+            [0.68, 346, 0.94, 24],
+            [1, 346, 0, 26],
+        ],
+    )
+    section(
+        "Headphone shells",
+        [
+            [0, 344, 0, 34],
+            [0.14, 344, 0.9, 25],
+            [0.18, 350, 0.97, 39],
+            [0.21, 355, 0.98, 100],
+            [0.25, 361, 0.98, 58],
+            [0.31, 383, 0.974, 66],
+            [0.38, 388, 0.95, 23],
+            [0.43, 392, 0.945, 65],
+            [0.54, 417, 0.909, 58],
+            [0.63, 446, 0.813, 77],
+            [0.73, 464, 0.718, 64],
+            [0.76, 461, 0.68, 12],
+            [0.79, 469, 0.657, 94],
+            [0.85, 474, 0.59, 41],
+            [0.91, 484, 0.42, 53],
+            [1, 491, 0, 42],
+        ],
+    )
+    # The fork wraps around the upper half of the cup. Its inner
+    # lip casts a narrow shadow along the seam with the swivelling shell.
+    u, v = grid(32, 100)
+    a = 2 * pi * u
+    sweep = (v - 0.5) * 2.84
+    radius = 0.88 + 0.082 * rounded(cos(a))
+    y = -191 * radius * cos(sweep)
+    z = 172 * radius * sin(sweep)
+    d = 424 + 22 * rounded(sin(a)) - 27 * (radius - 0.88)
+    x = sign * (d - 0.147 * y + 0.18 * z)
+    shade = 0.38 + 0.62 * smooth(radius, 0.806, 0.843) + 0.52 * exp(-(((a - 2.37) / 0.26) ** 2))
+    solid(
+        "Yokes",
+        xyz(x, 660 + 21 * (1 - sign) / 2 + y + 0.13 * (d - 380), z - 138),
+        rgb([64, 63, 67], shade),
+    )
+    u, v = grid(32, 38)
+    a = 2 * pi * u
+    solid(
+        "Yokes",
+        xyz(sign * (391 + 69 * v + 23 * rounded(cos(a))), 453 + 65 * v, -138 + 56 * rounded(sin(a))),
+        [64, 62, 66],
+    )
+
+
+band()
+earcup(-1)
+earcup(1)
+
+
 def prepare():
     fitted = refine_colours(parts)
     meshes = {}
