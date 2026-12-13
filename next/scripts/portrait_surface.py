@@ -5,10 +5,20 @@ The application receives ordinary 3D coordinates for both the solid and the
 dots, so rotation never needs the source photograph or a per-angle texture.
 """
 
+import itertools
+
 import numpy as np
 from portrait_registration import recompute_normals
 from portrait_studies import smooth
 from scipy.interpolate import PchipInterpolator
+from scipy.ndimage import (
+    distance_transform_edt,
+    gaussian_filter,
+    gaussian_filter1d,
+    map_coordinates,
+    maximum_filter,
+)
+from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 WIDTH, HEIGHT = 1230, 1278
@@ -189,3 +199,172 @@ def refine_features(vertices):
     throat = smooth(-y, 302, 420) * smooth(-y, 610, 488) * smooth(z, 202, 112)
     x -= (x - 8) * 0.0225 * throat
     vertices[:] = np.column_stack((x, y, z)) * 0.0002
+
+
+def intersections(projected, triangles, samples, width=WIDTH, height=HEIGHT):
+    """Find the front triangle and barycentric coordinates at each sample."""
+    x, y = np.floor(samples).astype(np.int32).T
+    cell = np.clip(y, 0, height - 1) * width + np.clip(x, 0, width - 1)
+    order = np.argsort(cell, kind="stable")
+    ends = np.zeros(width * height + 1, np.int32)
+    ends[1:] = np.cumsum(np.bincount(cell, minlength=width * height))
+    inside = (x >= 0) & (x < width) & (y >= 0) & (y < height)
+    # Work in bounded chunks. A full dense array over all triangle boxes
+    # is much larger than the geometry or the sample set.
+    tri_id = np.full(len(samples), -1, dtype=np.int32)
+    depth = np.full(len(samples), -999.0, dtype=np.float32)
+    uv = np.zeros((len(samples), 2), dtype=np.float32)
+    bins = np.floor(projected[:, :2]).astype(np.int32)
+    bins = np.clip(bins, 0, np.array([width - 1, height - 1], np.int32))
+    ab = projected[triangles[:, 1]] - projected[triangles[:, 0]]
+    ac = projected[triangles[:, 2]] - projected[triangles[:, 0]]
+    signed = ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0]
+    face = np.flatnonzero(signed < -1.0e-8).astype("i")
+    lo = bins[triangles[face]].min(1)
+    dims = bins[triangles[face]].max(1) - lo + 1
+    size = dims[:, 0] * dims[:, 1]
+    total = np.cumsum(size)
+    breaks = np.r_[0, np.searchsorted(total, np.arange(380000, total[-1], 380000)), len(face)]
+    for start, end in itertools.pairwise(breaks):
+        span = size[start:end]
+        t = np.repeat(np.arange(start, end, dtype="i"), span)
+        d = np.arange(len(t), dtype="i") - (np.cumsum(span, dtype="i") - span)[t - start]
+        slot = lo[t, 0] + d % dims[t, 0] + (lo[t, 1] + d // dims[t, 0]) * width
+        count = ends[slot + 1] - ends[slot]
+        filled = count > 0
+        if not filled.any():
+            continue
+        t, slot, count = t[filled], slot[filled], count[filled]
+        i = np.repeat(face[t], count)
+        idx = np.arange(len(i), dtype="i") + np.repeat(ends[slot + 1] - np.cumsum(count, dtype="i"), count)
+        j = order[idx]
+        base = projected[triangles[i, 0]]
+        dx, dy = (samples[j] - base[:, :2]).T
+        inv = 1.0 / signed[i]
+        u = (dx * ac[i, 1] - dy * ac[i, 0]) * inv
+        v = (ab[i, 0] * dy - ab[i, 1] * dx) * inv
+        z = base[:, 2] + u * ab[i, 2] + v * ac[i, 2]
+        valid = (u >= 0) & (v >= 0) & (u + v <= 1) & inside[j] & (z > depth[j])
+        j, i, u, v, z = [a[valid] for a in (j, i, u, v, z)]
+        np.maximum.at(depth, j, z)
+        mask = z == depth[j]
+        tri_id[j[mask]] = i[mask]
+        uv[j[mask], 0] = u[mask]
+        uv[j[mask], 1] = v[mask]
+    return tri_id, depth, uv
+
+
+def project_front(pos):
+    x, y, z = pos.T
+    # Depth needs the same divide as x and y to be linear across the triangle.
+    w = 1 - z / DISTANCE
+    scale = PROJECTION / w
+    return np.stack([WIDTH / 2 + x * scale, HEIGHT / 2 - y * scale, z / w], axis=-1)
+
+
+def contour_fit(pos, triangles, alpha):
+    """Move the projected outline toward the cutout, preserving physical depth.
+
+    Compare two signed distance fields. The force at the outline extends a
+    short distance into the solid and is shared by all neighbouring parts.
+    This keeps the frame, cups and hair together even when they overlap.
+    """
+    grid = np.indices(alpha.shape, dtype="f")[::-1].reshape(2, -1).T
+
+    def distance(mask):
+        return (distance_transform_edt(mask) - distance_transform_edt(~mask)).astype("f")
+
+    target = distance(gaussian_filter(alpha.astype("f") / 255, 1.7) > 0.46)
+    scale = PROJECTION / (1 - pos[:, 2] / DISTANCE)
+    for sigma in (20, 12, 8):
+        xy = project_front(pos)
+        hits, _, _ = intersections(xy, triangles, grid)
+        mask = (hits >= 0).reshape(alpha.shape)
+        edge = distance(gaussian_filter(mask.astype("f"), 1.75) > 0.43)
+        gy, gx = np.gradient(gaussian_filter(edge, 3))
+        weight = np.exp(-0.5 * (edge / 2.6) ** 2)
+        force = -(target - edge + 0.75).clip(-16, 16) * weight
+        mass = gaussian_filter(weight, sigma) + 0.014
+
+        for axis, gradient in enumerate((gx, -gy)):
+            field = gaussian_filter(force * gradient, sigma) / mass
+            offset = map_coordinates(field, (xy[:, 1], xy[:, 0]), order=1)
+            pos[:, axis] += 0.82 * offset / scale
+
+
+def close_gaps(pos, triangles, dots):
+    """Fit fine silhouette edges that fall between the smoothing kernels."""
+    scale = PROJECTION / (1 - pos[:, 2] / DISTANCE)
+    for radius in (16, 12, 8, 6):
+        xy = project_front(pos)
+        hits, _, _ = intersections(xy, triangles, dots)
+        outside = dots[hits < 0]
+        if not len(outside):
+            return
+        # Only trace small neighbourhoods around the rays that missed.
+        # Use the nearest solid interior, ignoring thin isolated flyaways.
+        nearby = np.zeros((HEIGHT, WIDTH), bool)
+        u, v = np.rint(outside).astype("i").T
+        nearby[v.clip(0, HEIGHT - 1), u.clip(0, WIDTH - 1)] = True
+        grid = np.argwhere(maximum_filter(nearby, 41))[:, ::-1]
+        inside, _, _ = intersections(xy, triangles, grid.astype("f"))
+        mask = np.zeros_like(nearby)
+        mask[tuple(grid[inside >= 0, ::-1].T)] = True
+        pixels = np.argwhere(distance_transform_edt(mask) > 1.7)[:, ::-1]
+        if not len(pixels):
+            break
+        roots = pixels[cKDTree(pixels).query(outside)[1]]
+        delta = outside - roots
+        # Average overlapping corrections and bound the displacement to
+        # less than the neighbourhood radius, so the surface stays smooth.
+        tree = cKDTree(roots)
+        uv = xy[:, :2]
+        selected = np.flatnonzero(tree.query(uv, distance_upper_bound=3 * radius)[0] < 3 * radius)
+        weights = cKDTree(uv[selected]).sparse_distance_matrix(tree, 3 * radius, output_type="coo_matrix")
+        confidence = np.linalg.norm(delta, axis=1) ** 1.4
+        weights.data = np.exp(-0.5 * (weights.data / radius) ** 2) * confidence[weights.col]
+        shift = weights.dot(delta) / (np.asarray(weights.sum(axis=1)) + 1.1)
+        length = np.maximum(0.01, np.linalg.norm(shift, axis=1))
+        shift *= np.minimum(0.96, 0.58 * radius / length)[:, None]
+        pos[selected, 0] += shift[:, 0] / scale[selected]
+        pos[selected, 1] -= shift[:, 1] / scale[selected]
+
+
+def fill_locks(vertices, sections, outside, amount):
+    """Close pinholes in the curls by thickening nearby strands radially.
+
+    The roots, tips and paths of the hairs are fixed. Each section is the
+    sequence of rings emitted by tube(), followed by its two end caps.
+    """
+    points = project_front(vertices / 0.0002)
+    distances = cKDTree(outside).query(points[:, :2])[0]
+    weights = np.exp(-0.5 * (distances / 7) ** 2) * amount
+    start = 0
+    for count, sides in sections:
+        end = start + count * sides
+        rings = vertices[start:end].reshape(count, sides, 3)
+        width = weights[start:end].reshape(count, sides).max(1)
+        start = end + 2
+        if width.max() < 1.0e-5:
+            continue
+        width = gaussian_filter1d(width, 0.85) * np.sin(np.linspace(0, np.pi, count)) ** 0.42
+        radial = rings - rings.mean(1, keepdims=True)
+        radius = np.linalg.norm(radial, axis=-1).mean(1) / 0.0002
+        rings += radial * np.minimum(1.25, width / np.maximum(0.15, radius))[:, None, None]
+
+
+def fit_cutout(meshes, triangles, offsets, alpha, dots, curl_sections):
+    points = [part[0] for part in meshes.values()]
+    pos = np.vstack(points) / 0.0002
+    contour_fit(pos, triangles, alpha)
+    close_gaps(pos, triangles, dots)
+    for vertices, start in zip(points, offsets):
+        vertices[:] = pos[start : start + len(vertices)] * 0.0002
+    for amount in (1.75, 1.6, 1.5):
+        xy = project_front(np.vstack(points) / 0.0002)
+        hits, _, _ = intersections(xy, triangles, dots)
+        if (hits >= 0).all():
+            break
+        fill_locks(meshes["Curls"][0], curl_sections, dots[hits < 0], amount)
+    for vertices, normals, _, faces in meshes.values():
+        recompute_normals(vertices, normals, faces)
