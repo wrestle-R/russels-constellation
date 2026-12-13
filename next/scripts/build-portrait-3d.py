@@ -116,6 +116,23 @@ def solid(name, p, color, loop=False):
     parts.setdefault(name, []).append((p, unit(normals), c, f))
 
 
+def tube(name, path, radius, color, sides=9):
+    """Sweep a tapered strand along a spatial curve with a transported frame."""
+    tangent = unit(np.gradient(path, axis=0))
+    v = np.eye(3)[np.argmin(abs(tangent[0]))]
+    axes = []
+    for t in tangent:
+        v = unit(v - t * np.dot(t, v))
+        axes.append(v)
+    angle = 2 * pi * np.arange(sides) / sides
+    frame = (
+        np.array(axes)[:, None] * cos(angle)[:, None]
+        + np.cross(tangent, axes)[:, None] * sin(angle)[:, None]
+    )
+    p = path[:, None] + frame * np.asarray(radius)[..., None, None]
+    solid(name, p, color)
+
+
 # The chin turns underneath the mouth and continues down the throat. These
 # rings describe the whole bust, including the nape, in a single closed skin.
 # t, front y, side y, rear y, half width, front z, side z, rear z
@@ -450,6 +467,33 @@ def skin(p):
 
 head = sculpt()
 solid("Head", head, skin(head))
+
+
+def stubble():
+    """Scatter tapered, short beard hairs along the surface of the jaw."""
+    pts = head.reshape(-1, 3)
+    x, y, z = pts.T
+    n = unit(np.cross(np.gradient(head, axis=1), np.gradient(head, axis=0))).reshape(-1, 3)
+    # Orient the normal away from the centre, also under the jaw.
+    n *= np.sign((n * (pts - [0, 796, -35])).sum(1))[:, None]
+    roots = np.where(
+        (y > 984 - 0.54 * abs(x)) & (y < 1110) & (z > 48) & (abs(x) < 271) & ((abs(x) > 153) | (y > 962))
+    )[0]
+    strand_rng = np.random.default_rng(34)
+    t = np.linspace(0, 1, 4)
+    for i in strand_rng.choice(roots, 1900, replace=False):
+        length = strand_rng.uniform(5, 13)
+        tangent = unit([strand_rng.normal(-pts[i, 0] * 0.002, 0.37), 1, strand_rng.normal(-0.2, 0.32)])
+        path = (
+            pts[i]
+            + (length * t[:, None]) * tangent
+            + n[i] * (length * (0.72 * t - 0.3 * t * t) - 2)[:, None]
+        )
+        shade = strand_rng.choice([33, 53, 88, 162, 224], p=[0.46, 0.29, 0.15, 0.076, 0.024])
+        tube("Stubble", path, [0.6, 0.88, 0.53, 0.09], [shade, shade * 0.91, shade * 0.82], 4)
+
+
+stubble()
 
 
 def prepare():
