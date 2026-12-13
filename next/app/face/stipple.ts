@@ -1,0 +1,384 @@
+import { coverageShader } from "./particles";
+import * as THREE from "three";
+
+const side = 64;
+const tileWidth = 0.044; // metres in the head's coordinate system
+export const grainSpacing = tileWidth / side;
+
+// Build a tile of evenly spaced grains. Relax the points on a torus so
+// there is no seam or regular grid when the pattern repeats.
+export function grainTile() {
+  let seed = 78165;
+  function random() {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  const size = 1024;
+  const dots = Array.from({ length: side * side }, (_, i) => {
+    const y = Math.floor(i / side);
+    return new THREE.Vector2((i % side) + random(), y + random());
+  });
+  const bins = Array.from({ length: dots.length }, () => [] as THREE.Vector2[]);
+  const bin = (x: number, y: number) =>
+    bins[(x & (side - 1)) + side * (y & (side - 1))];
+  for (let step = 0; step < 17; step++) {
+    for (const b of bins) b.length = 0;
+    for (const p of dots) bin(p.x, p.y).push(p);
+    for (const p of dots) {
+      const x = Math.floor(p.x),
+        y = Math.floor(p.y);
+      for (let i = x - 1; i <= x + 1; i++)
+        for (let j = y - 1; j <= y + 1; j++) {
+          for (const q of bin(i, j)) {
+            const dx = p.x - q.x - side * Math.round((p.x - q.x) / side);
+            const dy = p.y - q.y - side * Math.round((p.y - q.y) / side);
+            const d = Math.sqrt(dx * dx + dy * dy);
+            if (d > 0 && d < 0.867) {
+              const push = 0.36 * (0.867 / d - 1);
+              p.x += dx * push;
+              p.y += dy * push;
+            }
+          }
+        }
+      p.x = THREE.MathUtils.euclideanModulo(p.x, side);
+      p.y = THREE.MathUtils.euclideanModulo(p.y, side);
+    }
+  }
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = size;
+  const ctx = tile.getContext("2d")!;
+  ctx.fillStyle = "black";
+  ctx.fillRect(0, 0, size, size);
+  // One red channel stores the area covered by each particle.
+  for (const p of dots) {
+    const radius = 4.12 + random() * 1.86;
+    const luminance = 0.59 + 0.41 * random();
+    ctx.fillStyle = "rgba(255,0,0," + luminance + ")";
+    for (const dx of [-size, 0, size]) {
+      for (const dy of [-size, 0, size]) {
+        const x = p.x * (size / side) + dx;
+        const y = p.y * (size / side) + dy;
+        if (
+          x < -radius ||
+          y < -radius ||
+          x > size + radius ||
+          y > size + radius
+        )
+          continue;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  const texture = new THREE.CanvasTexture(tile);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+// Sample the same microscopic texture in object space on all three
+// planes. Mip filtering integrates subpixel grains as the head turns.
+export function stipple(
+  mesh: THREE.Mesh,
+  tile: THREE.Texture,
+  layers: THREE.IUniform<THREE.Vector3>,
+  size: THREE.IUniform<number>,
+  density: THREE.IUniform<number>,
+) {
+  const curl = mesh.name === "Curls",
+    lens = mesh.name === "Amber_lenses";
+  const audio = mesh.userData.part === "headphones";
+  const glasses = mesh.userData.part === "glasses";
+  return new THREE.ShaderMaterial({
+    vertexColors: true,
+    defines: {
+      ...(mesh.geometry.hasAttribute("_fill") ? { STUDIO_FILL: 1 } : {}),
+      ...(mesh.geometry.hasAttribute("_pigment") ? { SURFACE_SAMPLES: 1 } : {}),
+    },
+    uniforms: {
+      tile: { value: tile },
+      layers,
+      size,
+      density,
+      audio: { value: Number(audio) },
+      frame: { value: Number(glasses && !lens) },
+      skin: { value: mesh.name === "Head" ? 1 : 0 },
+      curls: { value: Number(curl) },
+      gain: {
+        value: audio ? 0.696 : glasses && !lens ? 0.69 : 0.731,
+      },
+      sheen: {
+        value: curl
+          ? 0.15
+          : lens
+            ? 0.036
+            : audio
+              ? 0.39
+              : glasses
+                ? 0.42
+                : 0.021,
+      },
+      grain: {
+        value: curl ? 0.9 : lens ? 1.08 : glasses ? 0.86 : audio ? 0.93 : 0.81,
+      },
+      lens: { value: lens ? 1 : 0 },
+    },
+    vertexShader: `
+      #ifdef SURFACE_SAMPLES
+        attribute vec4 _pigment;
+        ${coverageShader}
+      #endif
+      // Shader landmarks are in the sculpt's coordinates, before
+      // aligning the chin, lips and bridge with the original cutout.
+      vec3 landmarks(vec3 p) {
+        #ifdef SURFACE_SAMPLES
+          p.y+=mix(12.,57.,smoothstep(42.,374.,p.z));
+          p.x-=7.*smoothstep(203.,352.,p.z);
+          p.z-=.060*p.y;
+        #endif
+        return p;
+      }
+      varying float cover;
+      varying vec3 pos, weights, ink;
+      #ifdef STUDIO_FILL
+        attribute vec4 _fill, _bounce;
+      #endif
+      uniform float sheen, lens, gain, skin, curls, frame, audio;
+      void main(){
+        vec4 eye=modelViewMatrix*vec4(position,1.);
+        vec3 N=normalize(normalMatrix*normal);
+        // Glass reflects along a continuous curve. The fitted mesh normals
+        // include small dents which would split the strip light into dark
+        // islands as the head pitches upward.
+        if (lens>0.) {
+          vec3 glassNormal=vec3(position.x*12.7,(position.y-.006)*3.2-.064,1.);
+          N=normalize(normalMatrix*glassNormal);
+        }
+        vec3 V=normalize(-eye.xyz);
+        vec3 L=normalize(vec3(-.5,.85,.65));
+        float diffuse=max(0.,dot(N,L));
+        float rim=pow(1.-max(0.,dot(N,V)),3.);
+        float spec=pow(max(0.,dot(N,normalize(L+V))),46.);
+        float edge=pow(max(0.,dot(N,normalize(vec3(.78,.6,.3)))),28.);
+        vec3 base=pow(color.rgb,vec3(.4545));
+        float warmth=smoothstep(.03,.25,base.r-base.b);
+        base=mix(base,vec3(dot(base,vec3(.3,.59,.11))),warmth*.035);
+        base*=mix(vec3(1.),vec3(1.,1.,.99),warmth);
+        ink=base*gain*(.775+.188*diffuse+.064*rim)+sheen*(spec+.64*edge)+.012*rim;
+        // The acetate and amber glass share the same softbox. The glass
+        // reflects a thin line along its upper edge and transmits warm light.
+        vec3 R=reflect(-V,N);
+        float strip=exp(-pow(abs(R.y-.32+.16*R.x)/.048,2.));
+        float skyline=smoothstep(.18,.32,R.y+.16*R.x);
+        float upperFrame=smoothstep(-.014,.002,position.y);
+        ink+=frame*(.11*strip+.088*skyline+.07*rim)*(.32+.68*upperFrame);
+        ink+=lens*vec3(.062,.046,.031)*(.58*skyline+.55*strip);
+        // Grazing light reveals the bevel at the edge of the cups.
+        float bevel=pow(1.-max(0.,dot(N,V)),5.);
+        ink+=audio*(.068*bevel+.061*strip+.021*skyline)*smoothstep(-.25,.7,N.y);
+        ink*=1.-lens*.08;
+        float upper=smoothstep(.001,.017,position.y);
+        ink+=lens*upper*vec3(.036,.031,.012)*(.2+.8*skyline);
+        float amber=smoothstep(.006,.04,-position.x)*smoothstep(-.014,.005,-position.y);
+        ink+=lens*vec3(.048,.014,.001)*amber;
+        ink+=lens*vec3(.058,.022,.005)*pow(1.-max(0.,dot(N,V)),2.);
+        // A warm key and cooler edge light shape the cheeks and temples.
+        ink*=mix(vec3(1.),vec3(1.,.998,.981),warmth);
+        if (skin>0.) {
+          vec3 p=landmarks(position/.0002);
+          float y=640.-p.y;
+          float cheek=smoothstep(24.,170.,abs(p.x))*smoothstep(520.,700.,y)*(1.-smoothstep(845.,975.,y));
+          float nose=(1.-smoothstep(58.,106.,abs(p.x)))*smoothstep(340.,410.,p.z);
+          ink*=1.+.04*cheek+.018*nose;
+          float wing=exp(-pow(abs(abs(p.x)-73.)/30.,2.)-pow(abs(y-774.)/16.,2.));
+          ink*=1.-.17*wing*smoothstep(320.,374.,p.z);
+          // Occlusion in the recessed opening and soft light on the alar rim.
+          vec2 aperture=vec2(abs(p.x)-42.,p.z-441.+.47*(abs(p.x)-42.));
+          float radius=length(aperture/vec2(22.,21.));
+          float underside=smoothstep(743.,754.,y)*(1.-smoothstep(775.,795.,y));
+          ink*=1.+underside*(.16*exp(-pow(abs(radius-1.18)/.25,2.))
+            -.62*(1.-smoothstep(.61,1.11,radius)));
+          ink*=1.-.17*(1.-smoothstep(252.,336.,y));
+          float forehead=exp(-pow(abs(y-466.)/75.,2.))*smoothstep(183.,331.,p.z);
+          ink*=1.-.085*forehead;
+          float face=smoothstep(90.,318.,p.z)*smoothstep(310.,408.,y)*(1.-smoothstep(944.,1068.,y));
+          ink*=1.+vec3(.021,.092,.072)*face;
+          // Gentle fill around the muzzle. The jaw remains in shadow.
+          float muzzle=(1.-smoothstep(72.,160.,abs(p.x)))*smoothstep(240.,340.,p.z);
+          float lipY=y+24.*pow(abs(p.x)/140.,2.);
+          ink*=1.+.14*muzzle*exp(-pow(abs(lipY-890.)/41.,2.));
+
+          ink+=muzzle*vec3(.038,.026,.024)*exp(-pow(abs(lipY-889.)/9.,2.));
+          // The chin shades the neck as it tilts towards the key light.
+          float down=smoothstep(.16,.74,(normalMatrix*vec3(0.,1.,0.)).z);
+          float neck=smoothstep(965.,1138.,y)*(1.-smoothstep(158.,236.,p.z));
+          ink*=1.+(.12-.77*down)*neck;
+          float chin=smoothstep(905.,1085.,y)*smoothstep(120.,305.,p.z);
+          ink*=1.-.30*chin*(1.-smoothstep(-.84,.05,normal.y));
+          // Contact shadows under the glasses and ear cushions.
+          float x=abs(p.x);
+          float temple=smoothstep(202.,291.,x)*smoothstep(-100.,92.,p.z);
+          float orbit=smoothstep(110.,250.,p.z)*smoothstep(23.,108.,x);
+          float glasses=.29*temple*exp(-pow(abs(y-615.)/26.,2.))
+            +.115*orbit*exp(-pow(abs(y-729.)/62.,2.));
+          float cushion=length(vec2((p.z+138.)/183.,(y-683.)/207.));
+          float headphones=.4*smoothstep(157.,238.,x)*(1.-smoothstep(.95,1.32,cushion));
+          ink*=1.-glasses-headphones;
+        }
+        ink+=lens*vec3(.038,.02,.005)*pow(max(0.,dot(R,normalize(vec3(-.62,.22,.77)))),16.);
+        // Fade the specular highlights where curls enter the nape.
+        ink*=1.-.28*curls*smoothstep(.014,.059,-position.z)*(1.-smoothstep(.03,.112,position.y));
+        float glint=pow(max(0.,dot(N,normalize(vec3(-.28,.86,.43)))),55.);
+        float litHair=smoothstep(-.05,.1,position.y)*(1.-smoothstep(.2,.94,N.z)*.37);
+        ink+=curls*(.122*glint+.034*rim)*litHair;
+        ink*=mix(vec3(1.),vec3(.976,1.004,1.038),curls);
+        ink*=1.-.19*curls*smoothstep(.40,.73,max(ink.r,ink.b));
+        ink+=curls*(.048*strip+.018*skyline+.064*glint)*litHair;
+        // Preserve deep shadows between the strands while revealing their edges.
+        ink+=curls*.09*smoothstep(.21,.48,ink.r)*litHair;
+        #ifdef STUDIO_FILL
+          // Direction of the studio fill in local coordinates. The two
+          // attributes store a smooth lighting response for each vertex.
+          vec3 d=vec3(normalMatrix[0].z,normalMatrix[1].z,normalMatrix[2].z);
+          vec4 order1=vec4(d,1.73205*d.x*d.y);
+          vec4 order2=vec4(1.73205*d.y*d.z,1.73205*d.z*d.x,
+            .866025*(d.x*d.x-d.y*d.y),1.5*d.z*d.z-.5);
+          float fill=(dot(order1,_fill)+dot(order2,_bounce))*(127./(3.*255.));
+          ink=max(ink+vec3(fill*(1.-.22*lens)),vec3(.012));
+        #endif
+        // Separate the lit fibres from the dark body of each lock.
+        ink+=curls*litHair*.087*smoothstep(.22,.47,ink.r);
+        ink*=1.-.14*curls*(1.-smoothstep(.11,.23,ink.r));
+        if (skin>0.) {
+          vec3 p=landmarks(position/.0002);
+          // Blend the newly rounded cut into the side of the neck.
+          // The studies have different cropping here, so their shadows
+          // cannot describe the surface underneath the bust.
+          float drop=-p.y-.30*(p.z+119.);
+          float lower=smoothstep(385.,525.,drop)*(1.-smoothstep(124.,205.,p.z));
+          float shade=1.-.09*smoothstep(515.,597.,drop);
+          float tilt=smoothstep(.16,.74,(normalMatrix*vec3(0.,1.,0.)).z);
+          vec3 throat=vec3(.467,.329,.212)*shade*(1.-.52*tilt);
+          // Continue the chin shadow across the side of the neck when
+          // looking down past the ear cups.
+          float side=smoothstep(217.,425.,drop)*(1.-smoothstep(-48.,160.,p.z));
+          ink=mix(ink,throat,.57*max(lower,side*tilt));
+          // A broad reflection softens the transition under the inner rim.
+          float socket=exp(-pow(abs(abs(p.x)-97.)/64.,2.)-pow(abs(p.y+64.)/28.,2.));
+          ink+=vec3(.051,.031,.017)*socket*smoothstep(229.,320.,p.z);
+          float lip=640.-p.y+22.*pow(abs(p.x)/140.,2.);
+          float smile=smoothstep(255.,330.,p.z)*(1.-smoothstep(115.,152.,abs(p.x)));
+          ink+=smile*vec3(.026,.019,.015)*exp(-pow(abs(lip-888.)/7.8,2.));
+        }
+        ink+=lens*vec3(.054,.024,.004)*amber;
+        // Cool the brightest points on the bridge of the nose and forehead.
+        ink+=skin*vec3(-.012,.006,.017)*smoothstep(.32,.53,ink.r);
+        ink*=1.-frame*(1.-upperFrame)*.14;
+        // Reflected light at the back of the curls separates the nape from the field.
+        float hair=smoothstep(.025,.063,-position.z)*(1.-smoothstep(.051,.104,position.y));
+        float edgeLight=max(0.,1.-abs(dot(N,V)));
+        float darkHair=1.-smoothstep(.095,.22,ink.r);
+        ink+=(curls+skin)*hair*darkHair*vec3(1.,.91,.83)*(.032+.094*edgeLight);
+        ink+=lens*vec3(.024,.017,.012)*(1.-smoothstep(.13,.28,ink.r));
+        pos=position/${tileWidth};
+        weights=abs(normal);
+        cover=0.;
+        #ifdef SURFACE_SAMPLES
+          vec2 factor=contribution(normal,normalMatrix*normal,V,position);
+          cover=_pigment.a*factor.x;
+          vec3 albedo=min(vec3(1.08,1.015,.99),pow(_pigment.rgb,vec3(.92))*1.30)*vec3(.39,.36,.33)+vec3(.021);
+          vec3 lamp=normalize(vec3(-.5,.85,.65));
+          float dome=max(0.,dot(N,lamp))-max(0.,dot(normal,lamp));
+          float bounce=0.;
+          #ifdef STUDIO_FILL
+            bounce=fill-(_fill.z+_bounce.w)*(127./(3.*255.));
+          #endif
+          albedo=albedo*(1.+.16*dome)+clamp(.45*bounce,-.055,.055);
+          float receiving=smoothstep(.015,.42,normal.z);
+          float detail=smoothstep(.036,.06,-position.y)*(1.-smoothstep(.019,.041,abs(position.x)));
+          float sourceWeight=(.09+skin*(.19+.55*detail)+lens*.49+frame*.08)*mix(.42,1.,receiving)*_pigment.a;
+          ink=mix(ink,albedo,sourceWeight);
+          cover=cover*.55/(1.-cover*.45);
+          float overlap=clamp(size/(density*2.6)-1.,0.,1.1);
+          cover+=.22*overlap*cover*(1.-cover);
+        #endif
+        // Fine relief belongs to the surface. Keep the crease and the
+        // nostril openings defined even where the 2D rays are oblique.
+        if (skin>0.) {
+          vec3 q=position/.0002;
+          float x=q.x-8.;
+          float lip=q.y+288.2-23.*pow(abs(x/144.),2.);
+          float lips=smoothstep(296.,355.,q.z)*(1.-smoothstep(112.,161.,abs(x)));
+          ink*=1.-lips*.55*exp(-pow(abs(lip)/4.4,2.));
+          ink+=lips*vec3(1.,.58,.55)*.062*exp(-pow(abs(lip+13.)/9.,2.));
+          float wing=abs(q.x-5.)-46.;
+          float radius=length(vec2(wing/21.,(q.z-439.+.68*wing-.042*q.x)/19.));
+          float underside=smoothstep(144.,158.,-q.y)*(1.-smoothstep(188.,204.,-q.y));
+          ink*=1.+underside*(.18*exp(-pow(abs(radius-1.22)/.21,2.))-0.76*(1.-smoothstep(.57,1.12,radius)));
+          // Keep the forehead reflection warm under the cool rim light.
+          ink+=vec3(.016,-.019,-.023)*smoothstep(.018,.052,position.z)*smoothstep(.002,.025,position.y);
+        }
+        // Warm strip reflected by the amber lens and edges of the acetate.
+        if (lens>0.) {
+          float gleam=exp(-pow(abs(R.y-.18+.30*R.x)/.082,2.));
+          float light=smoothstep(-.002,.015,-position.y);
+          ink+=vec3(.031,.011,.000)*(light+.8*gleam);
+          ink*=vec3(1.008,.985,.961);
+          // The rear coating reflects less light back towards the eye.
+          ink*=mix(vec3(.68,.71,.77),vec3(1.),smoothstep(-.2,.04,dot(N,V)));
+          ink+=vec3(.025,.013,.0)*skyline;
+        }
+        ink+=frame*(.029+.086*strip+.048*rim)*(.38+.62*upperFrame);
+        ink+=curls*0.053*(.28*rim+glint+.14*strip)*litHair;
+        ink*=1.-.24*curls*litHair*(1.-smoothstep(.078,.25,ink.r));
+        gl_Position=projectionMatrix*eye;
+      }`,
+    fragmentShader: `
+      varying float cover;
+      varying vec3 pos, weights, ink;
+      uniform sampler2D tile;
+      uniform float grain, size, density;
+      uniform vec3 layers;
+      float points(vec3 p, vec3 w) {
+        // Preserve bright centres while still filtering oblique surfaces.
+        float bias=mix(-1.05,-.78,smoothstep(1.6,2.6,size));
+        return w.x*texture2D(tile,p.yz,bias).r+
+               w.y*texture2D(tile,p.zx,bias).r+
+               w.z*texture2D(tile,p.xy,bias).r;
+      }
+      void main(){
+        vec3 w=weights*weights;
+        w*=w;w*=w;
+        w/=max(.0001,w.x+w.y+w.z);
+        float contrast=inversesqrt(max(.56,dot(w,w)));
+        vec3 uv=pos+.0037*sin(29.*pos.yzx)+.0024*sin(44.*pos.zxy);
+        vec3 p=uv*layers.x;
+        float mask=mix(points(p,w),points(p*2.,w),layers.y);
+        // Subtract the average coverage of the tile before adjusting
+        // contrast so the underlying lighting follows the sculpt.
+        float dotMask=(mask-.251)*contrast*layers.z;
+        // Independent patterns lose contrast where they overlap. Correct
+        // the variance there, keeping the average brightness steady while
+        // turning through the first few degrees and at high pixel density.
+        float wide=smoothstep(1.6,2.6,size);
+        float overlap=cover*(1.-cover);
+        // As zoom separates the source points the fine grains become
+        // visible in their own right and need less contrast compensation.
+        float separated=smoothstep(1.,1.2,2.6*density/size);
+        float gain=mix(1.91,.24,separated);
+        dotMask *= 1.+mix(gain,1.02,wide)*overlap;
+        float level=.91+.035*wide-mix(.86,.07,separated)*overlap*(1.-wide);
+        float intensity=mix(4.49-.16*separated,3.32,wide);
+        // On a small screen several dots share each pixel. Match their
+        // combined light on the areas revealed by a turn.
+        float packedDots=clamp(size/(density*2.6)-1.,0.,1.1);
+        level+=1.30*packedDots;
+        intensity*=1.-.31*packedDots;
+        vec3 colour=ink*(level+grain*intensity*dotMask)*vec3(.983,1.002,1.053);
+        colour*=1.-.13*packedDots*smoothstep(.65,1.2,colour.r);
+        colour+=vec3(.024,.036,.045)*smoothstep(.33,.58,dotMask);
+        gl_FragColor=vec4(mix(max(vec3(.054),colour),vec3(.063),cover),1.);
+      }`,
+  });
+}
