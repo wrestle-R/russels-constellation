@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
 import { angles, createOrbit, tour } from "../app/face/angles";
 
@@ -174,8 +174,49 @@ test("the downloadable GLB has rigid mesh parts without morphs or image layers",
       expect(model.accessors[primitive.attributes.COLOR_0].count).toBe(
         vertex.count,
       );
+      expect(model.accessors[primitive.attributes._PIGMENT].count).toBe(
+        vertex.count,
+      );
     }
   }
+
+  // Every original particle lands on a surface at its own depth. Project
+  // the result back to the source to catch dropped or misplaced samples.
+  const source = readFileSync("public/portrait.bin");
+  const width = source.readUInt32LE(0);
+  const height = source.readUInt32LE(4);
+  const count = source.readUInt32LE(8);
+  const view = model.bufferViews[model.scenes[model.scene].extras.particleView];
+  const start = 28 + glb.readUInt32LE(12) + view.byteOffset;
+  expect(view.byteLength).toBe(count * 20);
+  let altered = 0,
+    maxError = 0,
+    nearest = -Infinity,
+    farthest = Infinity;
+  for (let i = 0; i < count; i++) {
+    const input = 12 + i * 8;
+    // The last four bytes of each sample are its sRGB colour and seed.
+    if (
+      source.readUInt32LE(input + 4) !==
+      glb.readUInt32LE(start + count * 16 + i * 4)
+    )
+      altered++;
+    const pos = start + 12 * i;
+    const z = glb.readFloatLE(pos + 8);
+    const scale = height / (0.96 * 1395 * 0.0002 * (1 - z / 2.7));
+    const dx =
+      width * (0.5 - source.readUInt16LE(input) / 65535) +
+      scale * glb.readFloatLE(pos);
+    const dy =
+      height * (0.5 - source.readUInt16LE(input + 2) / 65535) -
+      scale * glb.readFloatLE(pos + 4);
+    maxError = Math.max(maxError, Math.hypot(dx, dy));
+    nearest = Math.max(nearest, z);
+    farthest = Math.min(farthest, z);
+  }
+  expect(altered).toBe(0);
+  expect(maxError).toBeLessThan(0.01);
+  expect(nearest - farthest).toBeGreaterThan(0.1);
 });
 
 test("the particle portrait has only camera controls and preserves zoom across views", async ({

@@ -5,7 +5,9 @@
 """Build the private portrait.glb with uv run scripts/build-portrait-3d.py.
 
 Requires data/portrait-reference.png and the approved angle-01.png through
-angle-30.png under output/face-concepts-v2. Source images are only used at build time.
+angle-30.png under output/face-concepts-v2. The original point seeds come from
+public/portrait.bin. The fitted cameras are shared
+with the viewer. Source images are only used at build time.
 
 The build reapplies the local registration cache. To regenerate
 the fit, run the local dev server and use
@@ -29,7 +31,7 @@ from numpy import cos, exp, pi, sin, sqrt
 from PIL import Image
 from portrait_registration import recompute_normals, register
 from portrait_studies import fit_geometry, paint, refine_colours
-from portrait_surface import align_front
+from portrait_surface import align_front, surface_samples
 from scipy.interpolate import CubicSpline, LinearNDInterpolator, PchipInterpolator
 from scipy.ndimage import gaussian_filter1d, map_coordinates
 from scipy.spatial import cKDTree
@@ -1124,7 +1126,7 @@ def ease_nape(meshes):
     recompute_normals(vertices, normals, faces)
 
 
-def export(meshes, path, fill=None):
+def export(meshes, path, fill=None, surface=None):
     """Write interoperable glTF solids in meters, with linear vertex colors."""
     model = {
         "asset": {"version": "2.0", "generator": "Portrait sculptor"},
@@ -1178,6 +1180,8 @@ def export(meshes, path, fill=None):
             light = fill[cursor : cursor + len(p)]
             attrs["_FILL"] = accessor(light[:, :4], "i1", "VEC4", 5120)
             attrs["_BOUNCE"] = accessor(light[:, 4:], "i1", "VEC4", 5120)
+        if surface is not None:
+            attrs["_PIGMENT"] = accessor(surface[0][cursor : cursor + len(p)], "u1", "VEC4", 5121)
         cursor += len(p)
         idx = accessor(f.ravel(), "<u4", "SCALAR", 5125)
         glasses = name in ("Amber lenses", "Frames", "Temples", "Hinges", "Bridge")
@@ -1199,6 +1203,13 @@ def export(meshes, path, fill=None):
         model["nodes"].append({"name": name, "mesh": i, "extras": {"part": tag}})
         model["scenes"][0]["nodes"].append(i)
         triangles += len(f)
+    if surface is not None:
+        # Store the optional point attributes alongside the standard indexed
+        # solids. Editors that ignore scene extras still load the entire head.
+        block = surface[1]
+        model["scenes"][0]["extras"] = {"particleView": len(model["bufferViews"])}
+        model["bufferViews"].append({"buffer": 0, "byteOffset": len(data), "byteLength": len(block)})
+        data.extend(block)
     model["buffers"] = [{"byteLength": len(data)}]
     header = json.dumps(model, separators=(",", ":")).encode()
     header += b" " * (-len(header) % 4)
@@ -1220,4 +1231,6 @@ meshes = prepare()
 fill = register(meshes, export, args.refit, finish_contours, fair_surfaces, soften_bust)
 ease_nape(meshes)
 align_front(meshes)
-export(meshes, DATA / "portrait.glb", fill)
+with Image.open(DATA / "portrait-reference.png") as cutout:
+    surface = surface_samples(meshes, np.asarray(cutout.convert("RGBA")), curl_sections)
+export(meshes, DATA / "portrait.glb", fill, surface)

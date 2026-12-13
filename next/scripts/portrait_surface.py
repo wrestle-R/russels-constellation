@@ -6,6 +6,8 @@ dots, so rotation never needs the source photograph or a per-angle texture.
 """
 
 import itertools
+import struct
+from pathlib import Path
 
 import numpy as np
 from portrait_registration import recompute_normals
@@ -368,3 +370,71 @@ def fit_cutout(meshes, triangles, offsets, alpha, dots, curl_sections):
         fill_locks(meshes["Curls"][0], curl_sections, dots[hits < 0], amount)
     for vertices, normals, _, faces in meshes.values():
         recompute_normals(vertices, normals, faces)
+
+
+def surface_samples(meshes, photo, curl_sections):
+    """Return the surface pigment and a compact array of 3D points.
+
+    Each ray is traced against the entire assembled head. A dot on a lens
+    can never be assigned to the eyelid, or to a second surface behind it.
+    """
+    source = (Path(__file__).resolve().parents[1] / "public" / "portrait.bin").read_bytes()
+    width, height, count = struct.unpack_from("<III", source)
+    if (width, height) != (WIDTH, HEIGHT) or len(source) != 12 + count * 8:
+        raise ValueError("Expected the 2D portrait particle data for this cutout")
+    samples = np.frombuffer(source, dtype="u1", offset=12).reshape(count, 8)
+    coords = samples[:, :4].copy().view("<u2") * np.float32([width, height]) / 65535
+    points, normals, _, faces = zip(*meshes.values())
+    offsets = np.cumsum([0] + [len(p) for p in points[:-1]])
+    triangles = np.vstack([f + n for f, n in zip(faces, offsets)]).astype("i")
+    fit_cutout(meshes, triangles, offsets, photo[:, :, 3], coords, curl_sections)
+    owners = np.repeat(np.arange(len(meshes)), [len(f) for f in faces])
+    pos = np.vstack(points) / 0.0002
+    xy = project_front(pos)
+    z = pos[:, 2]
+    w = 1 - z / DISTANCE
+    # Trace the original dots and the mesh vertices through the same bins.
+    hits, depth, uv = intersections(xy, triangles, np.vstack((coords, xy[:, :2])))
+    visible = hits[:count] >= 0
+    uv = uv[:count][visible]
+    anchors = triangles[hits[:count][visible]]
+    # Screen barycentrics need reciprocal depth correction on curved surfaces.
+    weights = np.column_stack((1 - uv.sum(1), uv))
+    weights /= w[anchors]
+    weights /= weights.sum(1, keepdims=True)
+    positions = np.einsum("ijk,ij->ik", pos[anchors], weights)
+    directions = np.einsum("ijk,ij->ik", np.vstack(normals)[anchors], weights)
+    directions /= np.maximum(1.0e-6, np.linalg.norm(directions, axis=1, keepdims=True))
+    packed = np.zeros((len(anchors), 4), dtype="i1")
+    packed[:, :3] = np.rint(directions * 127)
+    # In the 2D asset each point is jittered over the first 1.4 pixels
+    # of its 2.1-pixel cell. Save that phase for filtering where the cell
+    # projects to a single pixel. Two 15-level offsets fit in the padding
+    # byte of the normal. The position stays exactly on its triangle.
+    phase = np.remainder(coords[visible] + 0.015, 2.1) - 0.715
+    dx, dy = np.rint(phase * 10).clip(-7, 7).T
+    packed[:, 3] = dx + 15 * dy
+    # The buffer contains three contiguous attributes. Four-byte alignment
+    # lets the loader create typed array views without copying each point.
+    particles = (
+        (positions * 0.0002).astype("<f4").tobytes() + packed.tobytes() + samples[visible, 4:].tobytes()
+    )
+    # Mark vertices hidden by other parts. At silhouette edges use
+    # premultiplied colours so the black surround cannot bleed into the skin.
+    nearest = depth[count:]
+    distance = nearest / (1 + nearest / DISTANCE) - z
+    coverage = smooth(distance, 3, 0.25)
+    coverage[hits[count:] < 0] = 0
+    mesh_id = np.repeat(np.arange(len(meshes)), [len(p) for p in points])
+    coverage[(owners[hits[count:]] != mesh_id) & (distance > 0.01)] = 0
+    rgba = photo.astype("f")
+    rgba[:, :, :3] *= rgba[:, :, 3:] / 255
+    blurred = gaussian_filter(rgba, (2.0, 2.0, 0))
+    pigment = np.column_stack(
+        [map_coordinates(c, (xy[:, 1], xy[:, 0]), order=1) for c in blurred.transpose(2, 0, 1)]
+    )
+    coverage *= smooth(pigment[:, 3], 45, 215)
+    colour = pigment[:, :3] * 255 / (pigment[:, 3:] + 0.001)
+    source_colour = np.column_stack((np.clip(colour, 0, 255), np.rint(coverage * 255))).astype("u1")
+    print(f"{len(positions):,} of {count:,} portrait particles attached to the surface")
+    return source_colour, particles
