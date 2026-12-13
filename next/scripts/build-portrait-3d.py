@@ -1,0 +1,552 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["numpy==2.5.5", "pillow==13.0.0", "scipy==1.18.1"]
+# ///
+"""Build the private portrait.glb with uv run scripts/build-portrait-3d.py.
+
+Requires data/portrait-reference.png and the approved angle-01.png through
+angle-30.png under output/face-concepts-v2. Source images are only used at build time.
+
+Sculpt in the front cutout's pixel coordinates. Depth follows the side
+photograph, with the shorter, rounded jaw in the approved 07–12 studies.
+The output contains indexed solids with vertex colour.
+There are no images, animation tracks or cameras.
+"""
+
+import json
+import struct
+from pathlib import Path
+
+import numpy as np
+from numpy import cos, exp, pi, sin, sqrt
+from PIL import Image
+from portrait_studies import fit_geometry, paint, refine_colours
+from scipy.interpolate import PchipInterpolator
+from scipy.ndimage import gaussian_filter1d, map_coordinates
+
+DATA = Path(__file__).resolve().parents[1] / "data"
+photo = np.asarray(Image.open(DATA / "portrait-reference.png").convert("RGB"))
+if photo.shape != (1278, 1230, 3):
+    raise ValueError("Expected the original 1230 by 1278 portrait cutout")
+rng = np.random.default_rng(492)
+field = rng.normal(size=(56, 56, 56))
+parts = {}
+
+
+def noise(x, y, z, scale):
+    return map_coordinates(field, np.array([x, y, z]) / scale, mode="grid-wrap", order=1)
+
+
+def mix(a, b, t):
+    w = np.asarray(t)[..., None]
+    return a * (1 - w) + b * w
+
+
+def rgb(color, v):
+    return np.asarray(color) * np.asarray(v)[..., None]
+
+
+def smooth(x, start, end):
+    t = np.clip((x - start) / (end - start), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def unit(v):
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
+
+
+def xyz(*v):
+    return np.stack(np.broadcast_arrays(*v), axis=-1)
+
+
+def curve(t, rows):
+    keys = np.asarray(rows)
+    return np.moveaxis(PchipInterpolator(keys[:, 0], keys[:, 1:])(t), -1, 0)
+
+
+def grid(n, m):
+    return np.meshgrid(np.arange(n) / n, np.linspace(0, 1, m + 1))
+
+
+def photo_color(x, y):
+    return photo[
+        np.clip(np.rint(y).astype(int), 0, 1277), np.clip(np.rint(x + 620).astype(int), 0, 1229)
+    ].astype(float)
+
+
+def solid(name, p, color, loop=False):
+    """Connect rings, welding the seam and closing each end with a single pole."""
+    h, w = p.shape[:2]
+    p = p.reshape(-1, 3).copy()
+    c = np.broadcast_to(color, (h, w, 3)).reshape(-1, 3)
+    p = fit_geometry(name, p)
+    if name in ("Head", "Amber lenses", "Headphone shells", "Ear cushions"):
+        c = paint(name, p, c) / 0.69
+    p = (p - [0, 640, 0]) * [1, -1, 1]
+    ids = np.arange(h * w).reshape(h, w)
+    if not loop:
+        for row in (0, -1):
+            if np.ptp(p[ids[row]], axis=0).max() < 0.01:
+                ids[row, :] = ids[row, 0]
+            else:
+                cap = len(p)
+                p = np.vstack((p, p[ids[row]].mean(0)))
+                c = np.vstack((c, c[ids[row]].mean(0)))
+                end = np.full(w, cap)
+                ids = np.vstack((end, ids)) if row == 0 else np.vstack((ids, end))
+    else:
+        ids = np.vstack((ids, ids[0]))
+    a = ids[:-1].ravel()
+    b = np.roll(ids[:-1], -1, axis=1).ravel()
+    d = ids[1:].ravel()
+    e = np.roll(ids[1:], -1, axis=1).ravel()
+    f = np.vstack((np.stack((a, b, d), axis=1), np.stack((b, e, d), axis=1)))
+    f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
+    used, idx = np.unique(f.ravel(), return_inverse=True)
+    f = idx.reshape(-1, 3)
+    p, c = p[used], c[used]
+    a, b, d = p[f].transpose(1, 0, 2)
+    n = np.cross(b - a, d - a)
+    if (a * n).sum() < 0:
+        f = f[:, ::-1]
+        n = -n
+    normals = np.zeros_like(p)
+    for i in range(3):
+        np.add.at(normals, f[:, i], n)
+    parts.setdefault(name, []).append((p, unit(normals), c, f))
+
+
+# The chin turns underneath the mouth and continues down the throat. These
+# rings describe the whole bust, including the nape, in a single closed skin.
+# t, front y, side y, rear y, half width, front z, side z, rear z
+sections = [
+    [0, 54, 54, 54, 0, 0, 0, 0],
+    [1, 65, 65, 65, 104, 117, -10, -135],
+    [2, 105, 105, 105, 217, 247, -31, -238],
+    [3, 190, 190, 190, 296, 348, -50, -343],
+    [4, 270, 270, 270, 334, 400, -55, -396],
+    [5, 340, 340, 340, 346, 398, -54, -425],
+    [6, 391, 391, 391, 337, 365, -61, -430],
+    [7, 460, 460, 460, 328, 381, -67, -420],
+    [8, 531, 531, 531, 316, 393, -76, -411],
+    [9, 583, 583, 583, 311, 372, -81, -400],
+    [10, 640, 640, 640, 304, 351, -85, -390],
+    [11, 710, 710, 710, 298, 352, -85, -373],
+    [12, 765, 765, 765, 292, 355, -83, -362],
+    [13, 815, 810, 803, 284, 360, -78, -350],
+    [14, 872, 856, 834, 276, 363, -62, -340],
+    [15, 922, 893, 857, 266, 360, -50, -330],
+    [16, 974, 926, 883, 254, 356, -45, -325],
+    [17, 1033, 955, 906, 235, 354, -50, -317],
+    [18, 1086, 981, 930, 221, 346, -62, -312],
+    [19, 1116, 1004, 956, 215, 326, -73, -310],
+    [20, 1128, 1027, 976, 212, 280, -82, -311],
+    [21, 1126, 1046, 994, 212, 220, -91, -313],
+    [22, 1112, 1061, 1011, 213, 160, -100, -316],
+    [23, 1111, 1076, 1028, 214, 120, -108, -320],
+    [24, 1140, 1091, 1046, 218, 104, -115, -324],
+    [25, 1180, 1112, 1062, 227, 88, -121, -331],
+    [26, 1232, 1138, 1081, 240, 71, -130, -342],
+    [27, 1244, 1150, 1092, 235, 57, -132, -337],
+    [28, 1227, 1164, 1121, 168, -1, -136, -285],
+    [29, 1174, 1174, 1174, 0, -137, -137, -137],
+]
+
+
+def hairline(x, z):
+    return (
+        np.interp(
+            z,
+            [-450, -320, -207, -84, 30, 121, 200, 320, 423],
+            [908, 850, 670, 562, 480, 419, 372, 367, 380],
+        )
+        + 31 * sin(x / 83)
+        + 10 * cos(x / 22)
+    )
+
+
+def sculpt():
+    u, v = grid(620, 456)
+    # Extra angular resolution in front, particularly around nose and eyelids.
+    a = u * 2 * pi - 0.44 * sin(u * 2 * pi)
+    t = v * 29
+    fy, sy, by, w, front, mid, back = curve(t, sections)
+    f = cos(a)
+    jaw = smooth(t, 14, 18) * smooth(t, 26, 21)
+    y = sy + np.where(f > 0, (fy - sy) * np.maximum(f, 0) ** (1.8 + 0.52 * jaw), (by - sy) * f * f)
+    x = w * sin(a)
+    # Round the undercut of the jaw and level the cut through the neck.
+    y -= smooth(t, 15, 19) * smooth(t, 23, 20) * smooth(abs(x), 102, 211) * 20
+    full = smooth(t, 4, 8) * smooth(t, 21, 17)
+    z = mid + np.where(f > 0, (front - mid) * np.maximum(f, 0) ** (1 - 0.26 * full), (mid - back) * f)
+
+    def l(cx, cy, sx, sy):
+        return exp(-(((abs(x) - cx) / sx) ** 2) - ((y - cy) / sy) ** 2)
+
+    relief = (
+        10 * l(145, 537, 98, 50)
+        - 17 * l(141, 620, 101, 57)
+        + 6 * l(144, 615, 72, 41)
+        + 9 * l(147, 663, 78, 29)
+        + 19 * l(164, 737, 81, 65)
+        - 9 * l(204, 851, 57, 66)
+    )
+    # Measured sagittal section, broad tip and paired alar wings.
+    bridge = curve(
+        np.clip(y, 525, 870),
+        [
+            [525, 394, 52],
+            [570, 377, 45],
+            [612, 379, 37],
+            [660, 407, 39],
+            [712, 444, 43],
+            [751, 469, 53],
+            [776, 475, 59],
+            [798, 463, 58],
+            [813, 438, 49],
+            [822, 414, 37],
+            [832, 399, 31],
+            [870, 384, 32],
+        ],
+    )
+    relief += (
+        (bridge[0] - front)
+        * exp(-(abs((x - 4) / bridge[1]) ** 2.25))
+        * smooth(y, 522, 562)
+        * smooth(y, 887, 846)
+    )
+    relief += 40 * l(64, 791, 27, 29) - 16 * l(54, 811, 17, 9)
+    lip = y + 19 * (x / 140) ** 2
+    relief += 16 * l(0, 891, 118, 69) - 6 * l(1, 858, 14, 29)
+    relief += exp(-((x / 120) ** 4)) * (
+        8 * exp(-(((lip - 905) / 17) ** 2))
+        - 4 * exp(-(((lip - 919) / 5) ** 2))
+        + 13 * exp(-(((lip - 940) / 23) ** 2))
+    )
+    relief += -10 * l(137, 901, 25, 22) - 4 * l(0, 991, 96, 28) + 7 * l(0, 1062, 87, 49)
+    z += relief * smooth(f, 0.08, 0.48) * smooth(t, 22, 18)
+    # Raise the nose tip slightly and roll the alar rim underneath it.
+    y -= smooth(z, 380, 445) * exp(-(((y - 779) / 82) ** 2)) * 16
+    z += (
+        smooth(t, 22, 24)
+        * smooth(t, 27, 25)
+        * smooth(f, 0.2, 0.7)
+        * (13 * l(0, 1163, 38, 43) + 9 * l(95, 1144, 29, 95))
+    )
+    # Blend the mental fold and upper lip towards the chin. The throat
+    # comes forward under the beard instead of dropping behind the jaw.
+    z += smooth(f, 0.62, 0.96) * (10 * l(0, 846, 57, 41) + 5 * l(0, 986, 84, 42))
+    z += smooth(t, 20, 22.8) * smooth(t, 28, 25) * smooth(f, 0.5, 0.96) * 18
+    y -= smooth(t, 17, 20) * smooth(t, 24, 22) * smooth(f, 0.18, 1) * 6
+    z += smooth(t, 22, 25) * smooth(z, 15, 95) * 4
+    # The closed smile has a rounded upper lip and slight turn at the corners.
+    z += (
+        smooth(z, 177, 320)
+        * exp(-((x / 132) ** 4))
+        * np.interp(
+            y,
+            [779, 809, 826, 840, 861, 883, 900, 918, 938, 965, 985, 1020, 1070, 1120],
+            [0, 0, -4, -4, 5, 14, 19, 14, 19, 14, 10, 2, 1, 0],
+        )
+    )
+    z -= smooth(z, 374, 442) * exp(-(((y - 768) / 62) ** 2)) * 14
+    z += smooth(z, 295, 362) * l(65, 788, 25, 24) * 9
+    y -= smooth(z, 371, 433) * exp(-(((y - 771) / 66) ** 2)) * 6
+    # Soften the corners of the jaw while preserving the profile's rounded chin.
+    z -= 16 * smooth(t, 14, 18) * smooth(t, 22, 20) * smooth(abs(x), 73, 184) * smooth(f, 0.1, 0.65)
+    hair = smooth(y, hairline(x, z) + 10, hairline(x, z) - 24) * smooth(t, 0, 2)
+    volume = (17 * noise(x, y, z, 52) + 4 * noise(x, y, z, 24)) * hair * smooth(y, 663, 287)
+    x += volume * sin(a)
+    z += volume * f
+    y -= volume * smooth(y, 340, 90)
+    arch = 550 - 471 * sqrt(np.maximum(0, 1 - (x / 401) ** 2))
+    y += smooth(abs(z + 92), 93, 49) * np.maximum(0, arch - y) * smooth(y, 398, 145)
+    # Submandibular slope from the underside of the chin to the neck.
+    y -= smooth(t, 16, 21) * smooth(t, 25, 22) * smooth(f, 0.3, 1) * 11
+    z += smooth(t, 21, 23) * smooth(t, 26, 23) * smooth(f, 0.42, 1) * 17
+    # Keep the jaw's shadow above the neckline, with a soft oval front.
+    y += smooth(t, 17, 19) * smooth(t, 24, 21) * smooth(f, 0.5, 0.98) * 9
+    x *= 1 - 0.029 * smooth(t, 15, 18) * smooth(t, 22, 19) * smooth(f, 0.02, 0.4)
+    x *= 1 - 0.02 * smooth(t, 23, 26)
+    x *= 1 - 0.018 * smooth(t, 13, 16) * smooth(t, 20, 17)
+    y -= smooth(t, 13, 16) * smooth(t, 20, 18) * smooth(abs(x), 165, 243) * 5
+    # Reduce creases at the back of the skull and eliminate a flat ledge
+    # at the base. Filter along rings only, away from facial features.
+    coords = xyz(x, y, z)
+    coords = mix(
+        coords,
+        gaussian_filter1d(coords, 5.5, axis=0, mode="nearest"),
+        0.92 * smooth(t, 11, 17) * smooth(t, 27, 24) * smooth(f, 0.7, -0.25),
+    )
+    # Round only the underside: leave the front silhouette, mouth and
+    # chin pad intact. Ease the change in direction into the throat.
+    under = smooth(t, 18.7, 21.6) * smooth(t, 25.8, 23.5) * smooth(f, 0.1, 0.93)
+    coords[..., 1] += 9 * under
+    coords[..., 2] += 8 * under
+    coords = mix(coords, gaussian_filter1d(coords, 10, axis=0), under)
+    # The approved profiles have a continuous slope from the base of the
+    # nose to the lips. Fill the philtrum and roll the chin towards the neck.
+    lower = smooth(f, 0.36, 0.9) * smooth(t, 21, 18)
+    coords[..., 2] += lower * (
+        6 * l(0, 836, 88, 36)
+        + 10 * l(0, 931, 121, 108)
+        + 16 * l(111, 885, 75, 95)
+        + 9 * l(0, 1025, 104, 65)
+        + 9 * l(63, 785, 37, 27)
+    )
+    coords[..., 1] -= lower * (9 * l(0, 922, 170, 100) + 12 * l(120, 1036, 130, 90))
+    jaw = smooth(t, 14, 19) * smooth(t, 24, 21) * smooth(f, 0.14, 0.85)
+    coords[..., 1] -= jaw * (23 + 29 * smooth(abs(x), 45, 180))
+    coords[..., 2] += jaw * (7 - 30 * smooth(abs(x), 78, 176))
+    # An oval, angled neckline seen in both the front study and the profiles.
+    coords[..., 0] *= 1 + 0.063 * smooth(t, 22, 26)
+    coords[..., 1] -= 12 * smooth(t, 15, 16) * smooth(t, 24, 21) * smooth(f, 0.20, 0.96)
+    # Round the tip and turn the nostril edge back under the nose.
+    nose = smooth(z, 340, 410) * exp(-((x / 103) ** 6))
+    coords[..., 1] += nose * (19 * l(0, 756, 77, 49) + 10 * l(60, 786, 32, 27))
+    coords[..., 2] += nose * (15 * l(0, 765, 64, 42) - 10 * l(49, 803, 21, 11))
+    coords[..., 2] -= smooth(z, 290, 380) * l(0, 499, 203, 83) * 9
+    # Give the nape a longer fade and take the flare out of the back
+    # where it meets the cut plane.
+    coords[..., 0] *= 1 - 0.045 * smooth(t, 13, 17) * smooth(t, 22, 18) * smooth(f, 0.4, -0.17)
+    # Relax the rear contour from below the cushions into the nape.
+    back = smooth(z, 45, -95) * smooth(t, 10, 14) * smooth(t, 25, 20)
+    coords[..., 0] *= 1 - 0.088 * back
+    coords = mix(coords, gaussian_filter1d(coords, 10, axis=0), back)
+    # Close the neck on one oblique plane. The final rings round the
+    # perimeter without changing the slope between front, sides and rear.
+    c = np.clip(t, 23, 29)
+    width, depth, drop = curve(
+        c,
+        [
+            [23, 213, 224, -95],
+            [24, 217, 221, -70],
+            [25, 228, 224, -36],
+            [26, 240, 224, -11],
+            [26.65, 244, 225, -4],
+            [27, 242, 223, 0],
+            [28, 168, 161, 19],
+            [29, 0, 0, 29],
+        ],
+    )
+    end_z = -112 + depth * f
+    end = xyz(width * sin(a), 1198 + 0.37 * (end_z + 112) + drop, end_z)
+    # Match the lift at the corners of the closed smile.
+    coords[..., 1] -= 7 * l(117, 901, 48, 47) * smooth(z, 199, 330)
+    # Shorten the lower face evenly, retaining the undercut. Round the
+    # projecting nose tip into the alae instead of sharpening its profile.
+    coords[..., 1] -= lower * (10 * l(0, 928, 175, 87) + 9 * l(0, 1065, 167, 82))
+    coords[..., 2] += lower * (8 * l(0, 893, 98, 52) - 7 * l(0, 1054, 123, 59))
+    coords[..., 2] += nose * (9 * l(0, 789, 52, 25) - 7 * l(0, 750, 45, 28))
+    return mix(coords, end, smooth(t, 23, 26))
+
+
+def skin(p):
+    x, y, z = p.transpose(2, 0, 1)
+    n = noise(x, y, z, 5)
+    front = smooth(z, 81, 223)
+    side = smooth(abs(x), 229, 290)
+    skin = rgb([209, 141, 103], 0.94 + 0.08 * noise(x, y, z, 63) + 0.07 * n)
+    edge = 997 - 0.53 * abs(x) + 17 * noise(x, y, z, 18)
+    beard = smooth(y, edge - 42, edge + 77) * smooth(z, -215, 37)
+    skin = mix(skin, rgb([68, 46, 36], 1 + 0.48 * n), beard)
+    hair = smooth(y, hairline(x, z) + 46, hairline(x, z) - 15)
+    base = mix(skin, rgb([49, 43, 43], 0.86 + 0.34 * n + 0.33 * noise(x, y, z, 33)), hair)
+    # Remove all pixels occupied by the original spectacles before sampling.
+    # The orbit, lids and brows are sculpted independently of the lenses.
+    socket = smooth(y, 501, 559) * smooth(y, 804, 744) * smooth(abs(x), 8, 45)
+    socket = np.maximum(socket, smooth(y, 526, 561) * smooth(y, 693, 630))
+    socket = np.maximum(socket, smooth(abs(x), 4, 41) * smooth(y, 507, 560) * smooth(y, 807, 752))
+    socket = np.maximum(socket, smooth(abs(x), 239, 281) * smooth(y, 496, 544) * smooth(y, 823, 731))
+    shade = exp(-(((abs(x) - 142) / 117) ** 2) - ((y - 620) / 82) ** 2)
+    base = mix(base, rgb([213, 146, 111], 1 - 0.28 * shade + 0.035 * n), socket * smooth(z, 140, 235))
+    brow = exp(-(((y - 532 - 0.0021 * (abs(x) - 164) ** 2) / 16) ** 2) - ((abs(x) - 148) / 112) ** 4)
+    base = rgb(base, 1 - 0.70 * brow * smooth(z, 111, 234))
+    image_y = (
+        y + smooth(z, 376, 437) * exp(-(((y - 760) / 82) ** 2)) * 5 + 8 * exp(-(((y - 913) / 53) ** 2))
+    )
+    raw = photo_color(x, image_y)
+    weight = front * (1 - side) * (1 - socket)
+    # Stop projecting the frontal stubble as the surface turns underneath.
+    row = np.linspace(0, 29, len(x))[:, None]
+    weight *= smooth(row, 19.25, 17.65)
+    weight *= smooth(z, 130, 244)
+    weight *= 1 - 0.63 * hair * smooth(y, 389, 279)
+    color = mix(base, raw, weight)
+    # Shade the bridge continuously through the formerly hidden area.
+    bridge = exp(-((x / 37) ** 2) - ((y - 686) / 47) ** 2)
+    color = mix(color, [238, 167, 139], 0.72 * bridge * smooth(z, 291, 363))
+    brow = exp(-(((y - 538 - 0.002 * (abs(x) - 155) ** 2) / 17) ** 2) - ((abs(x) - 148) / 105) ** 4)
+    color = rgb(color, 1 - 0.16 * brow * smooth(z, 124, 228))
+    corner = exp(-(((abs(x) - 137) / 101) ** 4) - ((y - 614) / 41) ** 2)
+    color = rgb(color, 1 - 0.24 * corner * smooth(z, 175, 242))
+    color = rgb(color, 1 - 0.14 * smooth(y, 287, 353) * smooth(y, 467, 388) * smooth(z, 154, 295))
+    color = rgb(
+        color, 1 - 0.18 * exp(-(((y - 933) / 71) ** 2)) * smooth(abs(x), 137, 240) * smooth(z, 10, 193)
+    )
+    moustache = exp(-(((y - 862 - 0.0024 * x * x) / 29) ** 2) - (x / 147) ** 6)
+    color = rgb(color, 1 - 0.32 * moustache * smooth(z, 206, 332))
+    color = rgb(color, 1 - 0.21 * smooth(y, 897, 985) * smooth(abs(x), 111, 171) * smooth(z, 55, 210))
+    # Fade the underside of the beard into the neck rather than stretching
+    # the frontal beard or exposing a painted edge at the nape.
+    stubble = rgb([67, 45, 34], 1 + 0.58 * noise(x, y, z, 3) + 0.17 * noise(x, y, z, 12))
+    color = mix(color, stubble, 0.63 * smooth(row, 16.8, 19.4) * smooth(z, 76, 189))
+    throat = rgb(
+        [195, 128, 86],
+        (0.6 + 0.37 * smooth(y, 963, 1197) + 0.06 * n)
+        * (1 - 0.43 * smooth(row, 25.6, 22) * smooth(z, -95, 66)),
+    )
+    throat = mix(throat, rgb([46, 36, 33], 1 + 0.3 * n), smooth(z, -160, -294) * smooth(y, 1020, 867))
+    color = mix(color, throat, smooth(row, 19 + 2 * smooth(z, -55, 100), 22 + 2 * smooth(z, -55, 100)))
+    color = rgb(color, 1 - 0.79 * smooth(row, 26.65, 27.45))
+    fade = smooth(y, 783, 885) * smooth(z, 30, -150)
+    color = mix(color, rgb([166, 106, 71], 0.94 + 0.12 * n), 0.18 * fade * smooth(y, 978, 877))
+    color = rgb(color, 1 + 0.09 * smooth(z, -116, 120) * smooth(row, 21, 25))
+    # A shallow crease and shadow in the orbit behind the lower lid.
+    color = rgb(
+        color, 1 - 0.06 * exp(-(((y - 644) / 22) ** 2) - ((abs(x) - 134) / 66) ** 4) * smooth(z, 182, 255)
+    )
+    color = rgb(color, 1 + 0.025 * exp(-(((y - 942) / 28) ** 2) - (x / 117) ** 4) * smooth(z, 203, 320))
+    # Soft sideburns and a graded shadow under the cheek and lower lip.
+    cheek = smooth(abs(x), 67, 174) * smooth(z, -75, 126) * smooth(row, 19, 15)
+    color = rgb(color, 1 - 0.14 * cheek * smooth(y, 692, 846))
+    color = rgb(color, 1 - 0.18 * smooth(z, -119, 71) * smooth(abs(x), 205, 300) * smooth(y, 884, 726))
+    color = rgb(color, 1 + 0.06 * exp(-(((y - 930) / 36) ** 2) - (x / 118) ** 4) * smooth(z, 254, 330))
+    # Paired nostril openings sit on the underside. Darken the narrow
+    # recess behind the rim and retain the rounded highlight at the tip.
+    tip = smooth(z, 375, 424) * exp(-((x / 74) ** 4) - ((y - 781) / 24) ** 2)
+    wing = exp(-(((abs(x) - 64) / 34) ** 2) - ((y - 784) / 23) ** 2) * smooth(z, 351, 389)
+    color = mix(color, [202, 138, 94], wing * 0.73)
+    color = mix(color, [222, 159, 113], tip * 0.7)
+    aperture = exp(-(((abs(x) - 49) / 20) ** 4) - ((y - 803 - 0.12 * (abs(x) - 49)) / 6.8) ** 4)
+    color = mix(color, [22, 12, 8], aperture * smooth(z, 361, 391))
+    color = rgb(color, 1 - 0.10 * smooth(y, 560, 469) * smooth(z, 240, 335))
+    lip = y + 23 * (x / 140) ** 2
+    color = mix(
+        color,
+        [225, 137, 124],
+        0.92 * exp(-(((lip - 930) / 17) ** 2) - (x / 121) ** 6) * smooth(z, 270, 349),
+    )
+    color = mix(
+        color, [32, 17, 11], 0.93 * exp(-(((lip - 912) / 4.9) ** 2) - (x / 148) ** 8) * smooth(z, 205, 320)
+    )
+    color = rgb(color, 1 - 0.27 * exp(-(((y - 970) / 25) ** 2) - (x / 111) ** 4) * smooth(z, 240, 344))
+    color = rgb(color, 1 + 0.23 * smooth(row, 20, 23) - 0.28 * smooth(row, 24, 27))
+    color = rgb(color, 1 - 0.45 * smooth(z, -20, -180) * smooth(row, 23, 16))
+    color = rgb(color, 1 + 0.08 * smooth(z, 80, 250) * smooth(row, 14, 16) * smooth(row, 21, 18))
+    color = rgb(color, 1 - 0.08 * smooth(y, 412, 514) * smooth(y, 576, 522) * smooth(z, 252, 360))
+    color = mix(
+        color, [183, 109, 96], 0.52 * exp(-(((lip - 898) / 10) ** 2) - (x / 115) ** 4) * smooth(z, 230, 320)
+    )
+    # Preserve warm cheek planes on the shadow side of the portrait.
+    cheek_plane = exp(-(((abs(x) - 165) / 101) ** 2) - ((y - 781) / 124) ** 2) * smooth(z, 77, 245)
+    color = rgb(color, 1 + 0.095 * cheek_plane)
+    color = mix(
+        color, [103, 67, 47], 0.48 * exp(-(((y - 974) / 18) ** 2) - (x / 61) ** 4) * smooth(z, 271, 360)
+    )
+    color = mix(color, [30, 28, 26], smooth(row, 26.7, 27.3))
+    return color
+
+
+head = sculpt()
+solid("Head", head, skin(head))
+
+
+def prepare():
+    fitted = refine_colours(parts)
+    meshes = {}
+    for name, chunks in parts.items():
+        pos, normals, _, faces = zip(*chunks)
+        offsets = np.cumsum([0] + [len(p) for p in pos[:-1]])
+        f = np.vstack([indices + n for indices, n in zip(faces, offsets)])
+        p = np.vstack(pos) * 0.0002
+        n = np.vstack(normals)
+        colors = fitted[name]
+        c = np.clip(colors / 255, 0, 1)
+        linear = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+        meshes[name] = (p.astype("f"), n.astype("f"), np.rint(linear * 65535).astype("f") / 65535, f)
+    return meshes
+
+
+def export(meshes, path):
+    """Write interoperable glTF solids in meters, with linear vertex colors."""
+    model = {
+        "asset": {"version": "2.0", "generator": "Portrait sculptor"},
+        "scene": 0,
+        "scenes": [{"name": "Portrait", "nodes": []}],
+        "meshes": [],
+        "nodes": [],
+        "materials": [],
+        "accessors": [],
+        "bufferViews": [],
+    }
+    data = bytearray()
+
+    def accessor(values, dtype, kind, component):
+        array = np.ascontiguousarray(values, dtype)
+        if not np.isfinite(array).all():
+            raise ValueError("Invalid coordinates")
+        view = {
+            "buffer": 0,
+            "byteOffset": len(data),
+            "byteLength": array.nbytes,
+            "target": 34963 if kind == "SCALAR" else 34962,
+        }
+        data.extend(array.tobytes())
+        data.extend(bytes(-len(data) % 4))
+        desc = {
+            "bufferView": len(model["bufferViews"]),
+            "componentType": component,
+            "count": len(array),
+            "type": kind,
+        }
+        if kind == "VEC3":
+            desc.update(min=array.min(0).tolist(), max=array.max(0).tolist())
+        if kind == "VEC4":
+            desc.update(normalized=True)
+        model["bufferViews"].append(view)
+        model["accessors"].append(desc)
+        return len(model["accessors"]) - 1
+
+    triangles = 0
+    for name, (p, n, linear, f) in meshes.items():
+        rgba = np.column_stack((linear, np.ones(len(p))))
+        attrs = {
+            "POSITION": accessor(p, "<f4", "VEC3", 5126),
+            "NORMAL": accessor(n, "<f4", "VEC3", 5126),
+            "COLOR_0": accessor(np.rint(rgba * 65535), "<u2", "VEC4", 5123),
+        }
+        idx = accessor(f.ravel(), "<u4", "SCALAR", 5125)
+        glasses = name in ("Amber lenses", "Frames", "Temples", "Hinges", "Bridge")
+        audio = name in ("Ear cushions", "Headphone shells", "Headband", "Yokes")
+        tag = "glasses" if glasses else "headphones" if audio else "head"
+        rough = 0.25 if glasses else 0.48 if audio else 0.84
+        material = {
+            "name": name,
+            "pbrMetallicRoughness": {"metallicFactor": 0.19 if audio else 0, "roughnessFactor": rough},
+        }
+        if name == "Amber lenses":
+            material["alphaMode"] = "BLEND"
+            material["pbrMetallicRoughness"]["baseColorFactor"] = [1, 1, 1, 0.93]
+        i = len(model["meshes"])
+        model["materials"].append(material)
+        model["meshes"].append(
+            {"name": name, "primitives": [{"attributes": attrs, "indices": idx, "material": i}]}
+        )
+        model["nodes"].append({"name": name, "mesh": i, "extras": {"part": tag}})
+        model["scenes"][0]["nodes"].append(i)
+        triangles += len(f)
+    model["buffers"] = [{"byteLength": len(data)}]
+    header = json.dumps(model, separators=(",", ":")).encode()
+    header += b" " * (-len(header) % 4)
+    with path.with_suffix(".tmp").open("wb") as out:
+        out.write(struct.pack("<4sIIII", b"glTF", 2, 28 + len(header) + len(data), len(header), 0x4E4F534A))
+        out.write(header)
+        out.write(struct.pack("<II", len(data), 0x004E4942))
+        out.write(data)
+    path.with_suffix(".tmp").replace(path)
+    print(f"{len(parts)} mesh parts · {triangles:,} triangles · {path.stat().st_size:,} bytes")
+
+
+meshes = prepare()
+export(meshes, DATA / "portrait.glb")
