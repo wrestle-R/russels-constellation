@@ -219,6 +219,53 @@ test("the downloadable GLB has rigid mesh parts without morphs or image layers",
   expect(nearest - farthest).toBeGreaterThan(0.1);
 });
 
+test("the face stays centred and bright when the phone is sideways", async ({
+  browser,
+}) => {
+  test.skip(!local, "Requires the private local model");
+  const page = await browser.newPage({
+    viewport: { width: 568, height: 320 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: "reduce",
+    colorScheme: "dark",
+  });
+  try {
+    const centre = { x: 244, y: 135, width: 80, height: 96 };
+    const brightness = async () => {
+      const pixels = await page.screenshot({ clip: centre });
+      return page.evaluate(async (png) => {
+        const image = new Image();
+        image.src = "data:image/png;base64," + png;
+        await image.decode();
+        const ctx = new OffscreenCanvas(image.width, image.height).getContext(
+          "2d",
+        )!;
+        ctx.drawImage(image, 0, 0);
+        const data = ctx.getImageData(0, 0, image.width, image.height).data;
+        let total = 0;
+        for (let i = 0; i < data.length; i += 4)
+          total += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        return (total * 4) / data.length;
+      }, pixels.toString("base64"));
+    };
+    await page.goto("/2D");
+    await expect(page.locator(".portrait-2d canvas").first()).toBeVisible();
+    await expect(page.locator(".scene-loading")).toHaveCount(0);
+    const reference = await brightness();
+    expect(reference).toBeGreaterThan(100);
+    await open(page);
+    const frame = (await page.locator("[data-portrait-frame]").boundingBox())!;
+    const cy =
+      frame.y + frame.height / 2 - Math.round((frame.height * 10) / 512);
+    expect(Math.abs(cy - 183)).toBeLessThan(3);
+    expect(Math.abs((await brightness()) / reference - 1)).toBeLessThan(0.1);
+  } finally {
+    await page.close();
+  }
+});
+
 test("the particle portrait has only camera controls and preserves zoom across views", async ({
   page,
 }) => {
@@ -338,3 +385,66 @@ test("one wheel notch passes through intermediate angles at constant scale", asy
   await page.mouse.wheel(0, 100);
   await expect(menu).not.toHaveValue("");
 });
+
+for (const [width, height] of [
+  [1100, 950],
+  [1280, 820],
+]) {
+  test(`3D preserves fine 2D particle detail through zoom at ${width}×${height}`, async ({
+    page,
+  }) => {
+    test.skip(!local, "Requires the private local model");
+    await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
+    await page.setViewportSize({ width, height });
+
+    // Sample the centre of the face at display resolution. Wide, blurry
+    // stipples can pass a silhouette comparison but lose adjacent-pixel detail.
+    async function detail(selector: string) {
+      const box = (await page.locator(selector).first().boundingBox())!;
+      const clip = {
+        x: Math.round(box.x + box.width / 2 - 180),
+        y: Math.round(box.y + box.height / 2 - 180),
+        width: 360,
+        height: 360,
+      };
+      const png = await page.screenshot({ clip });
+      return page.evaluate(async (data) => {
+        const img = new Image();
+        img.src = "data:image/png;base64," + data;
+        await img.decode();
+        const { width, height } = img;
+        const ctx = new OffscreenCanvas(width, height).getContext("2d")!;
+        ctx.drawImage(img, 0, 0);
+        const pixels = ctx.getImageData(0, 0, width, height).data;
+        const light = (i: number) =>
+          (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3;
+        let contrast = 0;
+        for (let y = 1; y < height; y++) {
+          for (let x = 1; x < width; x++) {
+            const i = 4 * (y * width + x);
+            contrast += Math.abs(light(i) - light(i - 4));
+            contrast += Math.abs(light(i) - light(i - 4 * width));
+          }
+        }
+        return contrast / (2 * (width - 1) * (height - 1));
+      }, png.toString("base64"));
+    }
+
+    await page.goto("/2D");
+    await expect(page.locator(".portrait-2d canvas").first()).toBeVisible();
+    await expect(page.locator(".scene-loading")).toHaveCount(0);
+    const reference = await detail(".portrait-2d canvas");
+    expect(reference).toBeGreaterThan(25);
+    await open(page);
+    for (let step = 0; step <= 5; step++) {
+      if (step) await page.getByLabel("Zoom in", { exact: true }).click();
+      const ratio = (await detail("[data-portrait-frame]")) / reference;
+      expect(ratio, "particle contrast at zoom step " + step).toBeGreaterThan(
+        0.74,
+      );
+      expect(ratio, "particle contrast at zoom step " + step).toBeLessThan(
+        1.25,
+      );
+    }
+  });
+}
