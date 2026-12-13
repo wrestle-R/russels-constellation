@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { preload } from "react-dom";
 import {
   ChevronDown,
   Maximize,
@@ -13,9 +14,15 @@ import {
 import SceneLoading from "../../components/scene-loading";
 import type { mountPortrait } from "./sculpture";
 import { angles, angleLabel } from "./angles";
+import { publishedModel } from "./model-url";
 import styles from "./viewer.module.css";
 
+const modelUrl =
+  process.env.NODE_ENV === "development" ? "/face/model" : publishedModel;
+
 export default function Viewer() {
+  if (modelUrl === publishedModel)
+    preload(modelUrl, { as: "fetch", crossOrigin: "anonymous" });
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<Awaited<ReturnType<typeof mountPortrait>>>(null);
   const [view, setView] = useState<number | null>(2);
@@ -30,13 +37,15 @@ export default function Viewer() {
     const sync = () => setFull(!!document.fullscreenElement);
     document.addEventListener("fullscreenchange", sync);
     async function load() {
+      let downloaded = false;
       try {
         const [response, module] = await Promise.all([
-          fetch("/face/model", { signal: controller.signal }),
+          fetch(modelUrl, { signal: controller.signal }),
           import("./sculpture"),
         ]);
         if (!response.ok) throw Error("Model unavailable");
         const bytes = await response.arrayBuffer();
+        downloaded = true;
         if (controller.signal.aborted) return;
         const model = await module.mountPortrait(
           canvas.current,
@@ -51,12 +60,12 @@ export default function Viewer() {
         }
         scene.current = model;
         setStatus("ready");
-      } catch (error) {
+      } catch {
         if (!controller.signal.aborted) {
           setStatus(
-            error instanceof Error && error.message === "Model unavailable"
-              ? "The local portrait is missing. Run uv run scripts/build-portrait-3d.py in next/."
-              : "The portrait couldn’t load. Check that WebGL is available.",
+            downloaded
+              ? "The portrait couldn’t load. Check that WebGL is available."
+              : "The portrait couldn’t download. Check your connection and retry.",
           );
         }
       }

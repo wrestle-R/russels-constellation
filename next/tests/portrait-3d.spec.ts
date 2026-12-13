@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
 import { angles, createOrbit, tour } from "../app/face/angles";
+import { publishedModel } from "../app/face/model-url";
 
-const local = existsSync("data/portrait.glb");
 const open = async (page: Page) => {
   await page.goto("/face");
   await expect(page.getByRole("button", { name: "Spin" })).toBeVisible();
@@ -20,23 +21,35 @@ const open = async (page: Page) => {
   return { capture, canvas };
 };
 
-test("a missing local model offers a retry", async ({ page }) => {
-  await page.route("**/face/model", (route) => route.fulfill({ status: 404 }));
+test("the published model decodes to the full, versioned GLB", async ({
+  request,
+}) => {
+  const response = await request.get(publishedModel);
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-type"]).toBe("model/gltf-binary");
+  expect(response.headers()["content-encoding"]).toBe("br");
+  const glb = await response.body();
+  expect(glb.toString("ascii", 0, 4)).toBe("glTF");
+  expect(glb.readUInt32LE(8)).toBe(glb.length);
+  const hash = createHash("sha256").update(glb).digest("hex").slice(0, 12);
+  expect(publishedModel).toBe(`/portrait-${hash}.glb.br`);
+});
+
+test("a failed portrait download offers a retry", async ({ page }) => {
+  const model = /\/(?:face\/model|portrait-[a-f0-9]+\.glb\.br)$/;
+  await page.route(model, (route) => route.fulfill({ status: 404 }));
   await page.goto("/face");
   await expect(page.getByRole("main").getByRole("alert")).toContainText(
-    "local portrait is missing",
+    "portrait couldn’t download",
   );
-  if (local) {
-    await page.unroute("**/face/model");
-    await page.getByRole("button", { name: "Retry" }).click();
-    await expect(page.getByText("Spin", { exact: true })).toBeVisible();
-  }
+  await page.unroute(model);
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByText("Spin", { exact: true })).toBeVisible();
 });
 
 test("drag, wheel, spin and full vertical rotation return to the same portrait", async ({
   page,
 }) => {
-  test.skip(!local, "Requires the private local model");
   test.setTimeout(90000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -83,7 +96,6 @@ test("drag, wheel, spin and full vertical rotation return to the same portrait",
 test("touch rotates and pinches, including on narrow screens", async ({
   browser,
 }) => {
-  test.skip(!local, "Requires the private local model");
   const page = await browser.newPage({
     viewport: { width: 320, height: 568 },
     isMobile: true,
@@ -131,7 +143,6 @@ test("touch rotates and pinches, including on narrow screens", async ({
 test("the downloadable GLB has rigid mesh parts without morphs or image layers", async ({
   request,
 }) => {
-  test.skip(!local, "Requires the private model");
   const response = await request.get("/face/model");
   expect(response.status()).toBe(200);
   expect(response.headers()["content-type"]).toBe("model/gltf-binary");
@@ -222,7 +233,6 @@ test("the downloadable GLB has rigid mesh parts without morphs or image layers",
 test("the face stays centred and bright when the phone is sideways", async ({
   browser,
 }) => {
-  test.skip(!local, "Requires the private local model");
   const page = await browser.newPage({
     viewport: { width: 568, height: 320 },
     deviceScaleFactor: 2,
@@ -269,7 +279,6 @@ test("the face stays centred and bright when the phone is sideways", async ({
 test("the particle portrait has only camera controls and preserves zoom across views", async ({
   page,
 }) => {
-  test.skip(!local, "Requires the private model");
   await page.emulateMedia({ reducedMotion: "reduce" });
   const { capture } = await open(page);
   const viewport = page.getByRole("main");
@@ -323,7 +332,6 @@ test("fractional wheel steps never overshoot a pose, including across the back",
 test("one wheel notch passes through intermediate angles at constant scale", async ({
   page,
 }) => {
-  test.skip(!local, "Requires the private local model");
   const { canvas } = await open(page);
   await canvas.hover();
   // Read each drawn frame before WebGL clears its drawing buffer. The alpha
@@ -401,10 +409,7 @@ test.describe("high-resolution reference comparison", () => {
     const folder = "output/face-concepts-v2";
     // Chromium delivers Playwright wheel distances in device pixels.
     const step = 100 * (await page.evaluate(() => window.devicePixelRatio));
-    test.skip(
-      !local || !existsSync(folder),
-      "Requires the local model and private angle studies",
-    );
+    test.skip(!existsSync(folder), "Requires the private angle studies");
     test.setTimeout(120000);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 1280, height: 820 });
@@ -574,7 +579,6 @@ for (const [width, height] of [
   test(`3D preserves fine 2D particle detail through zoom at ${width}×${height}`, async ({
     page,
   }) => {
-    test.skip(!local, "Requires the private local model");
     await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
     await page.setViewportSize({ width, height });
 
@@ -642,7 +646,6 @@ for (const density of [1, 2]) {
     test("the front matches the original glasses, expression and colours", async ({
       page,
     }) => {
-      test.skip(!local, "Requires the private local model");
       await page.goto("/2D");
       await expect(
         page.getByRole("link", { name: "3D", exact: true }),
