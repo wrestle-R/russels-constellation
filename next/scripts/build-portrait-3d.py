@@ -21,7 +21,7 @@ import numpy as np
 from numpy import cos, exp, pi, sin, sqrt
 from PIL import Image
 from portrait_studies import fit_geometry, paint, refine_colours
-from scipy.interpolate import PchipInterpolator
+from scipy.interpolate import LinearNDInterpolator, PchipInterpolator
 from scipy.ndimage import gaussian_filter1d, map_coordinates
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -494,6 +494,121 @@ def stubble():
 
 
 stubble()
+
+# Fit the eyes to the actual socket surface so the outer corners follow the
+# temple, with the inner corners meeting the nasal bridge.
+orbital = head[(head[:, :, 1] > 468) & (head[:, :, 1] < 766) & (head[:, :, 2] > 107)]
+socket_depth = LinearNDInterpolator(orbital[:, :2], orbital[:, 2])
+
+
+def eye(sign):
+    # The exposed cornea is convex across both axes. Each lid follows its
+    # margin, then falls back to the socket independently of the glasses.
+    def rims(t):
+        x = sign * (136 + 63 * t)
+        line = 623 - 3 * t + 1.6 * sign + 1.4 * cos(pi * t)
+        arc = np.maximum(0, 1 - t * t) ** 0.74
+        upper = line - 22 * arc * (1 - 0.20 * t)
+        lower = line + 15 * arc * (1 + 0.10 * t)
+        return x, upper, lower
+
+    def cornea(t, y):
+        return (1 - t * t) * (14 + 3 * t - 0.006 * (y - 623) ** 2)
+
+    u, v = grid(92, 68)
+    t = 2 * v - 1
+    x, upper, lower = rims(t)
+    y = (upper + lower) / 2 + sin(2 * pi * u) * (lower - upper) / 2
+    front = smooth(cos(2 * pi * u), -0.42, 0.19)
+    z = socket_depth(x, y) + front * cornea(t, y) - (1 - front) * 18 * (1 - t * t)
+    radius = np.hypot(abs(x) - 133, y - 619 - 1.6 * sign)
+    # Limbal ring and radial iris fibers, darkened by the upper lid.
+    c = rgb(
+        [207, 180, 165],
+        0.81 - 0.42 * t**2 - 0.34 * exp(-(((y - upper) / 11) ** 2)) - 0.11 * exp(-(((y - lower) / 5) ** 2)),
+    )
+    theta = np.arctan2(y - 620, abs(x) - 134)
+    iris = rgb(
+        [89, 49, 26],
+        0.77 + 0.17 * noise(x, y, z, 2) + 0.09 * cos(theta * 31) - 0.51 * smooth(radius, 16, 22),
+    )
+    c = mix(c, iris, smooth(radius, 25, 21))
+    c = mix(c, [16, 10, 8], smooth(radius, 12, 9))
+    c = mix(c, [231, 220, 204], exp(-(((x - sign * 132 + 7) / 3.0) ** 2) - ((y - 614) / 3.3) ** 2))
+    c = mix(c, [116, 67, 51], smooth(abs(t), 0.68, 1))
+    solid("Eyes", xyz(x, y, z), c)
+    a, v = grid(40, 82)
+    q = v * 2 - 1
+    x, upper, lower = rims(q)
+    for i, edge in enumerate((upper, lower)):
+        span = (1 - q * q) ** 0.62
+        h = 0.5 - 0.5 * cos(2 * pi * a)
+        width = 53 if i == 0 else 45
+        y = edge + (-1 if i == 0 else 1) * span * (width * h - 2.3)
+        relief = cornea(q, edge) * (1 - h) ** 2 + span * (
+            2 + 3 * exp(-(((h - 0.18) / 0.20) ** 2)) - 2 * exp(-(((h - 0.57) / 0.13) ** 2)) - 4 * h
+        )
+        z = socket_depth(x, y) + relief - 34 * span * smooth(sin(2 * pi * a), 0.04, -0.39)
+        tint = mix([89, 44, 29] if not i else [155, 83, 61], [173, 105, 76], smooth(h, 0, 0.26))
+        tint = mix(tint, [159, 101, 73] if not i else [189, 126, 94], smooth(h, 0.33, 0.83))
+        tint = rgb(
+            tint,
+            1 - (0.30 if not i else 0.05) * exp(-(((h - 0.55) / 0.11) ** 2)) + 0.04 * noise(x, y, z, 6),
+        )
+        tint = rgb(tint, 0.84 if i == 0 else 1.035)
+        ambient = 1 - 0.28 * exp(-(((abs(x) - 142) / 117) ** 2) - ((y - 620) / 82) ** 2)
+        ambient *= 1 - 0.24 * exp(-(((abs(x) - 137) / 101) ** 4) - ((y - 614) / 41) ** 2)
+        tint = mix(tint, rgb([213, 146, 111], ambient), smooth(h, 0.15, 0.79))
+        solid("Eyelids", xyz(x, y, z), tint)
+        if not i:
+            lid_y = upper[:, 0] + span[:, 0] * 2
+            tube(
+                "Lashes",
+                xyz(x[:, 0], lid_y, socket_depth(x[:, 0], lid_y) + cornea(q[:, 0], lid_y) + 3 * span[:, 0]),
+                0.12 + 2.1 * span[:, 0],
+                [53, 27, 19],
+                7,
+            )
+
+
+def ear(sign):
+    # Concha bowl, rounded lobe, helix, antihelix and tragus.
+    u, v = grid(84, 54)
+    a = 2 * pi * u
+    b = (v - 0.5) * pi
+    z = -150 + 76 * cos(b) * sin(a) - 23 * sin(b)
+    y = 674 + 117 * sin(b)
+    x = 280 + 59 * cos(b) * cos(a) - 13 * sin(b) - 0.13 * (z + 150)
+    radial = np.hypot((z + 150 + 0.196 * (y - 674)) / 76, (y - 674) / 117)
+    bowl = exp(-(((z + 135) / 37) ** 2) - ((y - 685) / 45) ** 2)
+    rim = exp(-(((radial - 0.83) / 0.13) ** 2))
+    x += cos(b) * smooth(cos(a), 0, 0.44) * (19 * rim - 14 * bowl)
+    solid("Ears", xyz(sign * x, y, z), rgb([190, 120, 85], 0.86 + 0.14 * rim - 0.38 * bowl))
+    # Ridges are swept along the surface of the pinna.
+    t = np.linspace(0, 1, 72)
+    b = -0.92 * pi + 1.48 * pi * t
+    y = 662 + 89 * sin(b)
+    z = -159 - 55 * cos(b) - 0.16 * (y - 663)
+    x = 325 - 12 * sin(b) - 0.17 * (z + 150)
+    tube("Ears", xyz(x * sign, y, z), 0.7 + 13 * sin(pi * t) ** 0.53, [191, 121, 89], 12)
+    b = -1.2 + 2.7 * t
+    tube(
+        "Ears",
+        xyz((332 - 12 * sin(b)) * sign, 671 + 60 * sin(b), -143 - 32 * cos(b)),
+        0.4 + 9 * sin(pi * t),
+        [184, 110, 80],
+    )
+    tube(
+        "Ears",
+        xyz((314 + 6 * sin(pi * t)) * sign, 665 + 44 * t, -104 - 8 * sin(pi * t)),
+        0.5 + 12 * sin(pi * t),
+        [177, 106, 78],
+    )
+
+
+for sign in (-1, 1):
+    eye(sign)
+    ear(sign)
 
 
 def prepare():
