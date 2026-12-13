@@ -1,0 +1,134 @@
+.viewport {
+  container-type: size;
+  overflow: hidden;
+  background: #0e0e0e;
+}
+.viewport::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: #090909 url("/textures/fine-silt-dark.png") repeat;
+  background-size: 384px 384px;
+  filter: grayscale(1) brightness(1.8);
+}
+.stage {
+  position: absolute;
+  /* Align with the 2D optical centre when there is room above the
+     controls. Keep the camera frame inside the viewport on short screens. */
+  --top: clamp(6px, min(23px + 1.95cqh, 4.5cqh - 3px), 56px);
+  --bottom: calc(58px - var(--top) + env(safe-area-inset-bottom));
+  inset: var(--top) 0 var(--bottom);
+}
+.canvas {
+  width: 100%;
+  position: absolute;
+  top: calc(-1 * var(--top));
+  height: calc(100% + var(--top) + var(--bottom));
+  display: block;
+  cursor: grab;
+  touch-action: none;
+  outline-offset: -3px;
+}
+.canvas:active {
+  cursor: grabbing;
+}
+.footer {
+  position: absolute;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-size: 12px;
+}
+.views,
+.footer button {
+  color: var(--ink);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  width: 90px;
+  height: 40px;
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--paper-shadow);
+  border: 1px solid var(--line);
+  font-weight: 500;
+}
+.views {
+  position: relative;
+}
+.views select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.views:focus-within {
+  outline: 2px solid var(--ink);
+}
+.views:hover,
+.footer button:hover {
+  background: var(--surface-2);
+}
+@media (max-width: 580px) and (orientation: portrait) {
+  .stage {
+    --top: 64px;
+    --bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+  .footer {
+    gap: 8px;
+  }
+  .stage ~ :global(.zoom-controls) {
+    flex-direction: row;
+    top: 8px;
+    right: 50%;
+    transform: translateX(50%);
+  }
+  .stage ~ :global(.zoom-controls) button + button {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+}
+@media (max-width: 600px) {
+  .footer {
+    left: max(50%, 222px);
+    gap: 5px;
+    bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  .views,
+  .footer button {
+    width: 82px;
+  }
+  .footer span {
+    display: none;
+  }
+}
+@media (max-height: 419px) and (orientation: landscape) {
+  .footer {
+    bottom: max(7px, env(safe-area-inset-bottom));
+  }
+}
+@media (min-width: 460px) and (max-height: 480px) and (orientation: landscape) {
+  .stage {
+    --top: calc(23px + 1.95cqh);
+    --bottom: calc(58px - var(--top));
+  }
+  .footer {
+    top: 12px;
+    bottom: auto;
+    left: max(12px, env(safe-area-inset-left));
+    transform: none;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .footer span {
+    display: none;
+  }
+}

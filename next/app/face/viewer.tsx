@@ -1,0 +1,204 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  Maximize,
+  Minimize,
+  Minus,
+  Plus,
+  RotateCcw,
+  Orbit,
+  Pause,
+} from "lucide-react";
+import SceneLoading from "../../components/scene-loading";
+import type { mountPortrait } from "./sculpture";
+import { angles, angleLabel } from "./angles";
+import styles from "./viewer.module.css";
+
+export default function Viewer() {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const scene = useRef<Awaited<ReturnType<typeof mountPortrait>>>(null);
+  const [view, setView] = useState<number | null>(2);
+  const [playing, setPlaying] = useState(false);
+  const [full, setFull] = useState(false);
+  const [canExpand, setCanExpand] = useState(false);
+  const [status, setStatus] = useState("loading");
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setCanExpand(!!document.fullscreenEnabled);
+    const sync = () => setFull(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", sync);
+    async function load() {
+      try {
+        const [response, module] = await Promise.all([
+          fetch("/face/model", { signal: controller.signal }),
+          import("./sculpture"),
+        ]);
+        if (!response.ok) throw Error("Model unavailable");
+        const bytes = await response.arrayBuffer();
+        if (controller.signal.aborted) return;
+        const model = await module.mountPortrait(
+          canvas.current,
+          bytes,
+          () => setPlaying(false),
+          setView,
+          controller.signal,
+        );
+        if (controller.signal.aborted) {
+          model.dispose();
+          return;
+        }
+        scene.current = model;
+        setStatus("ready");
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setStatus(
+            error instanceof Error && error.message === "Model unavailable"
+              ? "The local portrait is missing. Run uv run scripts/build-portrait-3d.py in next/."
+              : "The portrait couldn’t load. Check that WebGL is available.",
+          );
+        }
+      }
+    }
+    load();
+    return () => {
+      controller.abort();
+      scene.current?.dispose();
+      scene.current = null;
+      document.removeEventListener("fullscreenchange", sync);
+    };
+  }, [attempt]);
+  const ready = status === "ready";
+  return (
+    <div className="constellation-app">
+      <header className="topbar">
+        <a className="brand" href="/" aria-label="Russel’s constellation home">
+          <span className="brand-mark" aria-hidden="true">
+            <span className="brand-disc" />
+            <span className="brand-bars">
+              <i />
+              <i />
+              <i />
+            </span>
+          </span>
+          <span>
+            Russel’s
+            <span className="brand-subtitle">constellation · 3D portrait</span>
+          </span>
+        </a>
+        <div className="topbar-actions">
+          <a
+            className="portrait-toggle"
+            href="/2D"
+            title="Open the 2D portrait"
+          >
+            2D
+          </a>
+          <button
+            className="icon-button fullscreen-toggle"
+            aria-label={full ? "Exit fullscreen" : "Enter fullscreen"}
+            disabled={!canExpand}
+            title={canExpand ? undefined : "Fullscreen unavailable"}
+            onClick={async () => {
+              try {
+                if (document.fullscreenElement) await document.exitFullscreen();
+                else await document.documentElement.requestFullscreen();
+              } catch {
+                setCanExpand(false);
+              }
+            }}
+          >
+            {full ? <Minimize size={18} /> : <Maximize size={18} />}
+          </button>
+        </div>
+      </header>
+      <main className={`universe ${styles.viewport}`} aria-label="3D portrait">
+        <div className={styles.stage} data-portrait-frame="">
+          <canvas
+            ref={canvas}
+            className={styles.canvas}
+            tabIndex={0}
+            aria-label="Russel’s 3D portrait. Drag or use arrow keys to rotate. Scroll to turn. Pinch, Ctrl-scroll or use plus and minus to zoom. Home resets the view."
+          />
+        </div>
+        {ready ? (
+          <>
+            <div className="zoom-controls">
+              <button
+                className="icon-button"
+                aria-label="Zoom in"
+                onClick={() => scene.current.zoom(1)}
+              >
+                <Plus size={18} />
+              </button>
+              <button
+                className="icon-button"
+                aria-label="Zoom out"
+                onClick={() => scene.current.zoom(-1)}
+              >
+                <Minus size={18} />
+              </button>
+              <button
+                className="icon-button"
+                aria-label="Reset view"
+                title="Reset view"
+                onClick={() => scene.current.reset()}
+              >
+                <RotateCcw size={16} />
+              </button>
+            </div>
+            <div className={styles.footer}>
+              <button
+                aria-pressed={playing}
+                onClick={() => {
+                  scene.current.spin(!playing);
+                  setPlaying(!playing);
+                }}
+              >
+                {playing ? <Pause size={16} /> : <Orbit size={17} />}
+                {playing ? "Pause" : "Spin"}
+              </button>
+              <label className={styles.views}>
+                {view ? "View " + String(view).padStart(2, "0") : "Views"}{" "}
+                <ChevronDown size={15} />
+                <select
+                  aria-label="Portrait angle"
+                  value={view ?? ""}
+                  onChange={(event) => {
+                    scene.current.preset(Number(event.target.value));
+                  }}
+                >
+                  <option value="" disabled>
+                    Choose a view
+                  </option>
+                  {angles.map((_, i) => (
+                    <option key={i} value={i + 1}>
+                      {angleLabel(i)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <span>Scroll to turn · Drag freely</span>
+            </div>
+          </>
+        ) : status === "loading" ? (
+          <SceneLoading />
+        ) : (
+          <div className="webgl-fallback" role="alert">
+            {status}
+            <button
+              className="portrait-toggle"
+              onClick={() => {
+                setStatus("loading");
+                retry((a) => a + 1);
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

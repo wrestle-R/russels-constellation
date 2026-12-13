@@ -1,8 +1,84 @@
 import { existsSync } from "node:fs";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { angles, createOrbit, tour } from "../app/face/angles";
 
 const local = existsSync("data/portrait.glb");
+const open = async (page: Page) => {
+  await page.goto("/face");
+  await expect(page.getByRole("button", { name: "Spin" })).toBeVisible();
+  // Sample the portrait itself, excluding focus outlines and floating controls.
+  const canvas = page.locator("canvas");
+  const box = (await canvas.boundingBox())!;
+  const size = Math.min(box.width, box.height) * 0.7;
+  const clip = {
+    x: box.x + (box.width - size) / 2,
+    y: box.y + (box.height - size) / 2,
+    width: size,
+    height: size,
+  };
+  const capture = () => page.screenshot({ clip });
+  return { capture, canvas };
+};
+
+test("a missing local model offers a retry", async ({ page }) => {
+  await page.route("**/face/model", (route) => route.fulfill({ status: 404 }));
+  await page.goto("/face");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "local portrait is missing",
+  );
+  if (local) {
+    await page.unroute("**/face/model");
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByText("Spin", { exact: true })).toBeVisible();
+  }
+});
+
+test("drag, wheel, spin and full vertical rotation return to the same portrait", async ({
+  page,
+}) => {
+  test.skip(!local, "Requires the private local model");
+  test.setTimeout(90000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error" && /WebGL|shader/i.test(msg.text()))
+      errors.push(msg.text());
+  });
+  const { capture, canvas } = await open(page);
+  const front = await capture();
+  const reset = async () => {
+    await page.getByRole("button", { name: "Reset view" }).click();
+    await expect.poll(async () => (await capture()).equals(front)).toBe(true);
+  };
+  await page.mouse.move(720, 500);
+  await page.mouse.down();
+  await page.mouse.move(1040, 550, { steps: 5 });
+  await page.mouse.up();
+  expect((await capture()).equals(front)).toBe(false);
+  await reset();
+  await page.mouse.move(720, 500);
+  await page.mouse.wheel(0, -260);
+  await expect.poll(async () => (await capture()).equals(front)).toBe(false);
+  await reset();
+  await canvas.focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowUp");
+  const top = await capture();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowUp");
+  const inverted = await capture();
+  expect(inverted.equals(top)).toBe(false);
+  expect(inverted.equals(front)).toBe(false);
+  await reset();
+  await page.getByText("Spin", { exact: true }).click();
+  await expect.poll(async () => (await capture()).equals(front)).toBe(false);
+  await page.getByText("Pause", { exact: true }).click();
+  const paused = await capture();
+  expect((await capture()).equals(paused)).toBe(true);
+  await reset();
+  await page.getByLabel("Enter fullscreen").click();
+  await page.getByLabel("Exit fullscreen").click();
+  await expect(page.getByLabel("Enter fullscreen")).toBeEnabled();
+  expect(errors).toEqual([]);
+});
 
 test("the downloadable GLB has rigid mesh parts without morphs or image layers", async ({
   request,
@@ -54,6 +130,30 @@ test("the downloadable GLB has rigid mesh parts without morphs or image layers",
   }
 });
 
+test("the particle portrait has only camera controls and preserves zoom across views", async ({
+  page,
+}) => {
+  test.skip(!local, "Requires the private model");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { capture } = await open(page);
+  const viewport = page.getByRole("main");
+  await expect(viewport.getByRole("combobox")).toHaveCount(1);
+  await expect(viewport.getByRole("button")).toHaveCount(4);
+  await expect(viewport.getByRole("link")).toHaveCount(0);
+  const menu = page.getByLabel("Portrait angle");
+  await menu.selectOption("6");
+  const side = await capture();
+  await page.getByLabel("Zoom in").click();
+  const enlarged = await capture();
+  expect(enlarged.equals(side)).toBe(false);
+  await menu.selectOption("2");
+  expect((await capture()).equals(enlarged)).toBe(false);
+  await menu.selectOption("6");
+  expect((await capture()).equals(enlarged)).toBe(true);
+  await page.getByLabel("Zoom out").click();
+  expect((await capture()).equals(side)).toBe(true);
+});
+
 test("fractional wheel steps never overshoot a pose, including across the back", () => {
   const orbit = createOrbit();
   for (let i = 0; i < tour.length; i++) {
@@ -82,4 +182,70 @@ test("fractional wheel steps never overshoot a pose, including across the back",
   }
   expect(orbit(-1)).toEqual(orbit(tour.length - 1));
   expect(orbit(tour.length)).toEqual(orbit(0));
+});
+
+test("one wheel notch passes through intermediate angles at constant scale", async ({
+  page,
+}) => {
+  test.skip(!local, "Requires the private local model");
+  const { canvas } = await open(page);
+  await canvas.hover();
+  // Read each drawn frame before WebGL clears its drawing buffer. The alpha
+  // silhouette lets us distinguish a turn from a zoom or an instant cut.
+  const samples = await canvas.evaluate(async (node: HTMLCanvasElement) => {
+    const ctx = new OffscreenCanvas(160, 160).getContext("2d", {
+      willReadFrequently: true,
+    })!;
+    const dim = Math.min(node.width, node.height);
+    const frames: number[][] = [];
+    node.dispatchEvent(
+      new WheelEvent("wheel", { deltaY: 100, cancelable: true }),
+    );
+    const start = performance.now();
+    do {
+      await new Promise(requestAnimationFrame);
+      ctx.clearRect(0, 0, 160, 160);
+      ctx.drawImage(
+        node,
+        (node.width - dim) / 2,
+        (node.height - dim) / 2,
+        dim,
+        dim,
+        0,
+        0,
+        160,
+        160,
+      );
+      const data = ctx.getImageData(0, 0, 160, 160).data;
+      let area = 0,
+        sum = 0,
+        top = 160,
+        bottom = 0;
+      for (let i = 0; i < data.length; i += 4)
+        if (data[i + 3] > 128) {
+          const y = Math.floor(i / 640);
+          top = Math.min(y, top);
+          bottom = Math.max(y, bottom);
+          area++;
+          sum += (i / 4) % 160;
+        }
+      if (area) frames.push([sum / area, bottom - top]);
+    } while (performance.now() - start < 950);
+    return frames;
+  });
+  expect(samples.length).toBeGreaterThan(4);
+  const xs = samples.map(([x]) => x);
+  expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(0.35);
+  const heights = samples.map(([, h]) => h);
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(6);
+  const menu = page.getByLabel("Portrait angle");
+  await expect(menu).toHaveValue("10");
+  await page.mouse.wheel(0, -100);
+  await expect(menu).toHaveValue("2");
+  await page.mouse.down();
+  await page.mouse.move(842, 500, { steps: 5 });
+  await page.mouse.up();
+  await expect(menu).toHaveValue("");
+  await page.mouse.wheel(0, 100);
+  await expect(menu).not.toHaveValue("");
 });
