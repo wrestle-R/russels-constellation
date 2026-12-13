@@ -386,6 +386,187 @@ test("one wheel notch passes through intermediate angles at constant scale", asy
   await expect(menu).not.toHaveValue("");
 });
 
+// Sample the one-pixel particles at high DPI before reducing to the
+// approved 512px studies. A single screen sample per fleck aliases when
+// rescaled. The native display comparison below checks the unscaled result.
+test.describe("high-resolution reference comparison", () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  // The approved portraits stay outside the app. Compare the rendered canvas
+  // at the reference resolution as well as at low frequency. Report exact
+  // pixel differences separately so a silhouette pass cannot imply identity.
+  test("scrolling the complete rigid portrait stays within all 30 image tolerances and loops back", async ({
+    page,
+  }, testInfo) => {
+    const folder = "output/face-concepts-v2";
+    // Chromium delivers Playwright wheel distances in device pixels.
+    const step = 100 * (await page.evaluate(() => window.devicePixelRatio));
+    test.skip(
+      !local || !existsSync(folder),
+      "Requires the local model and private angle studies",
+    );
+    test.setTimeout(120000);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1280, height: 820 });
+    const { canvas } = await open(page);
+    const box = (await page.locator("[data-portrait-frame]").boundingBox())!;
+    // Use the same centred field of view as capture-portrait-fit.cjs.
+    const side = 680;
+    expect(box.height).toBeGreaterThanOrEqual(side);
+    const clip = {
+      x: Math.round(box.x + (box.width - side) / 2),
+      y: Math.round(box.y + (box.height - side) / 2),
+      width: side,
+      height: side,
+    };
+    await canvas.hover();
+    const capture = () => page.screenshot({ clip });
+    const first = await capture();
+    const results = [];
+    const seen = new Set<number>();
+    for (let i = 0; i < 30; i++) {
+      const menu = page.getByLabel("Portrait angle");
+      const id = Number(await menu.inputValue());
+      expect(id).toBeGreaterThanOrEqual(1);
+      expect(seen.has(id)).toBe(false);
+      seen.add(id);
+      const name = "angle-" + String(id).padStart(2, "0") + ".png";
+      const actual = await capture();
+      const expected = readFileSync(folder + "/" + name);
+      const score = await page.evaluate(
+        async ([a, b]) => {
+          const sample = async (png: string, side: number) => {
+            const img = new Image();
+            img.src = "data:image/png;base64," + png;
+            await img.decode();
+            const ctx = new OffscreenCanvas(side, side).getContext("2d")!;
+            ctx.imageSmoothingQuality = "high";
+            ctx.drawImage(img, 0, 0, side, side);
+            return ctx.getImageData(0, 0, side, side).data;
+          };
+          const x = await sample(a, 64),
+            y = await sample(b, 64);
+          const render = await sample(a, 512),
+            approved = await sample(b, 512);
+          // A blurred face can score well on colour and outline alone. Measure
+          // local contrast without requiring every fleck to land on the same
+          // pixel as a dot in an independently drawn reference.
+          function grain(pixels: Uint8ClampedArray) {
+            const stride = 512 * 4;
+            let total = 0,
+              count = 0;
+            for (let y = 1; y < 511; y++) {
+              for (let x = 1; x < 511; x++) {
+                const i = y * stride + x * 4;
+                const nearby =
+                  (pixels[i - 4] +
+                    pixels[i + 4] +
+                    pixels[i - stride] +
+                    pixels[i + stride]) /
+                  4;
+                if (nearby <= 36) continue;
+                total += Math.abs(pixels[i] - nearby);
+                count++;
+              }
+            }
+            return total / count;
+          }
+          let different = 0,
+            nativeError = 0,
+            count = 0;
+          for (let i = 0; i < render.length; i += 4) {
+            const difference =
+              Math.abs(render[i] - approved[i]) +
+              Math.abs(render[i + 1] - approved[i + 1]) +
+              Math.abs(render[i + 2] - approved[i + 2]);
+            if (difference) different++;
+            // Exclude the black surround, which would inflate similarity.
+            if (render[i] > 24 || approved[i] > 24) {
+              nativeError += difference;
+              count++;
+            }
+          }
+          // Hair and earcups include pixels as dark as the background.
+          // Trace the outside edges of each scanline to include these shadows.
+          function silhouette(pixels: Uint8ClampedArray) {
+            const mask = new Uint8Array(64 * 64);
+            const threshold = pixels[0] + 9;
+            for (let row = 0; row < 64; row++) {
+              let start = 64,
+                end = -1;
+              for (let col = 0; col < 64; col++) {
+                if (pixels[4 * (row * 64 + col)] > threshold) {
+                  start = Math.min(start, col);
+                  end = col;
+                }
+              }
+              if (end >= start)
+                mask.fill(1, row * 64 + start, row * 64 + end + 1);
+            }
+            return mask;
+          }
+          const left = silhouette(x),
+            right = silhouette(y);
+          let overlap = 0,
+            area = 0,
+            error = 0;
+          for (let j = 0; j < left.length; j++) {
+            if (!left[j] && !right[j]) continue;
+            area++;
+            if (left[j] && right[j]) overlap++;
+            for (let k = 0; k < 3; k++)
+              error += Math.abs(x[j * 4 + k] - y[j * 4 + k]);
+          }
+          return {
+            overlap: overlap / area,
+            error: error / (3 * area),
+            nativeError: nativeError / (3 * count),
+            grainRatio: grain(render) / grain(approved),
+            different,
+          };
+        },
+        [actual.toString("base64"), expected.toString("base64")],
+      );
+      results.push({ id, ...score });
+      await page.mouse.wheel(0, step);
+      await expect(menu).not.toHaveValue(String(id));
+    }
+    await testInfo.attach("study comparisons", {
+      body: JSON.stringify(results),
+      contentType: "application/json",
+    });
+
+    expect((await capture()).equals(first)).toBe(true);
+    // The mean catches widespread regressions that stay below the per-view
+    // ceiling. A single easy angle must not compensate for a poor profile.
+    const averageError =
+      results.reduce((sum, result) => sum + result.error, 0) / results.length;
+    expect(averageError).toBeLessThan(9);
+    const meanNativeError =
+      results.reduce((sum, result) => sum + result.nativeError, 0) /
+      results.length;
+    expect(meanNativeError).toBeLessThan(20.5);
+    const meanGrain =
+      results.reduce((sum, result) => sum + result.grainRatio, 0) /
+      results.length;
+    expect(meanGrain).toBeGreaterThan(0.7);
+    expect(meanGrain).toBeLessThan(1.3);
+    for (const result of results) {
+      expect
+        .soft(result.grainRatio, "grain in view " + result.id)
+        .toBeGreaterThan(0.5);
+      expect
+        .soft(result.grainRatio, "grain in view " + result.id)
+        .toBeLessThan(1.5);
+      expect.soft(result.overlap, "view " + result.id).toBeGreaterThan(0.82);
+      expect.soft(result.error, "view " + result.id).toBeLessThan(13);
+      expect
+        .soft(result.nativeError, "512px view " + result.id)
+        .toBeLessThan(24);
+    }
+  });
+});
+
 for (const [width, height] of [
   [1100, 950],
   [1280, 820],
