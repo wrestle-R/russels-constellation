@@ -435,3 +435,46 @@ def illuminate(meshes, frames, cameras, crop_scale, y_offset=0):
     return np.rint((tint + solution[:, 0:1]) * (2 / 0.68)).clip(-127, 127).astype("i1"), np.rint(
         direction * 3
     ).astype("i1")
+
+
+def relight_surface(meshes, fill, surface, render, refit):
+    """Calibrate the final solid at display resolution with the original dots present."""
+    cache = CACHE.with_name("portrait-lighting.npz")
+    if not refit:
+        if not cache.exists():
+            return fill
+        with np.load(cache, allow_pickle=False) as saved:
+            for key in saved.files:
+                if key.startswith("tint"):
+                    tint_surface(meshes, saved[key])
+            return saved["fill"]
+
+    cameras = json.loads((ROOT / "app/face/orbit.json").read_text())
+    corrections = {}
+    with tempfile.TemporaryDirectory() as temp:
+        frames = Path(temp)
+        model = frames / "portrait.glb"
+        for step in range(6):
+            print(f"Refining particle lighting {step + 1}/6", flush=True)
+            render(meshes, model, fill, surface)
+            subprocess.run(
+                ["node", str(ROOT / "scripts/capture-portrait-fit.cjs"), model, frames, "--high-dpi"],
+                cwd=ROOT,
+                check=True,
+            )
+            # The renderer centres the glasses above the midpoint of the stage.
+            bounds = json.loads((frames / "bounds.json").read_text())
+            height, side = bounds["canvasHeight"], bounds["crop"]
+            changes, light = illuminate(
+                meshes, frames, cameras, (height - 2) / side, round(height * 10 / 512) * 512 / side
+            )
+            corrections[f"tint{step}"] = changes
+            tint_surface(meshes, changes)
+            combined = fill.astype("f") + 0.89 * light
+            combined /= np.maximum(1, np.linalg.norm(combined, axis=1, keepdims=True) / 120)
+            fill = np.rint(combined).astype("i1")
+    temp_cache = cache.with_suffix(".tmp")
+    with temp_cache.open("wb") as out:
+        np.savez_compressed(out, fill=fill, **corrections)
+    temp_cache.replace(cache)
+    return fill

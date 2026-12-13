@@ -9,7 +9,8 @@ angle-30.png under output/face-concepts-v2. The original point seeds come from
 public/portrait.bin. The fitted cameras are shared
 with the viewer. Source images are only used at build time.
 
-The build reapplies the local registration cache. To regenerate
+By default the build reapplies the local registration and lighting caches.
+Use --relight for only the final lighting pass after editing the sculpt. To regenerate
 the fit, run the local dev server and use
 uv run --with opencv-python-headless scripts/build-portrait-3d.py --refit
 with Playwright Chromium installed or PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH set.
@@ -29,7 +30,7 @@ from pathlib import Path
 import numpy as np
 from numpy import cos, exp, pi, sin, sqrt
 from PIL import Image
-from portrait_registration import recompute_normals, register
+from portrait_registration import recompute_normals, register, relight_surface
 from portrait_studies import fit_geometry, paint, refine_colours
 from portrait_surface import align_front, surface_samples
 from scipy.interpolate import CubicSpline, LinearNDInterpolator, PchipInterpolator
@@ -1226,6 +1227,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument(
     "--refit", action="store_true", help="Estimate the shared corrections from 30 live camera views"
 )
+parser.add_argument(
+    "--relight", action="store_true", help="Recalibrate lighting from renders of the final rigid surface"
+)
 args = parser.parse_args()
 meshes = prepare()
 fill = register(meshes, export, args.refit, finish_contours, fair_surfaces, soften_bust)
@@ -1233,4 +1237,5 @@ ease_nape(meshes)
 align_front(meshes)
 with Image.open(DATA / "portrait-reference.png") as cutout:
     surface = surface_samples(meshes, np.asarray(cutout.convert("RGBA")), curl_sections)
+fill = relight_surface(meshes, fill, surface, export, args.refit or args.relight)
 export(meshes, DATA / "portrait.glb", fill, surface)
