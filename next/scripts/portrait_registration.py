@@ -6,6 +6,8 @@ GLB contains the final vertices, with no animation channels or shape keys.
 """
 
 import json
+import subprocess
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +16,27 @@ from scipy.ndimage import gaussian_filter, map_coordinates, maximum_filter
 from scipy.spatial.transform import Rotation
 
 ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / "data/portrait-registration.npz"
+# Lattice spacing in sculpt coordinates and step sizes for position and RGB.
+# Alternate smaller displacements with direct colour fitting once the
+# silhouette has converged. None denotes a colour-only pass.
+PASSES = (
+    (52, 1.04, 0.8),
+    (52, 0.93, 0.65),
+    (34, 0.83, 0.69),
+    (34, 0.75, 0.57),
+    (34, 0.6, 0.58),
+    (24, 0.89, 0.85),
+    None,
+    (24, 0.74, 0.36),
+    None,
+    None,
+)
+
+
+DETAIL_PASSES = ((24, 1.15, 0.15), (18, 1.0, 0))
+LIGHT_PASSES = 5
+FINISH_PASSES = 4
 
 
 def crop_ratio(frames):
@@ -145,6 +168,105 @@ def apply(meshes, grid, spacing, strength, tint):
         correction[neutral] = correction[neutral].mean(axis=1, keepdims=True)
         srgb += correction
         colours[:] = np.rint(srgb.clip(0, 1) ** 2.2 * 65535) / 65535
+
+
+def register(meshes, render, refit, finish_contours, fair_surfaces, soften_bust):
+    if not refit:
+        if not CACHE.exists():
+            print("No saved registration. Use --refit with the local viewer running for the full fit.")
+            finish_contours(meshes)
+            soften_bust(meshes)
+            return
+        with np.load(CACHE, allow_pickle=False) as cached:
+            for i, params in enumerate(PASSES):
+                if f"step{i}" not in cached:
+                    print("Older registration cache. Run --refit for the remaining passes.")
+                    break
+                if params is None:
+                    tint_surface(meshes, cached[f"step{i}"])
+                else:
+                    apply(meshes, cached[f"step{i}"], *params)
+            finish_contours(meshes)
+            if "final" in cached:
+                tint_surface(meshes, cached["final"])
+            if "fill" in cached:
+                for i, params in enumerate(DETAIL_PASSES):
+                    apply(meshes, cached[f"detail{i}"], *params)
+                fair_surfaces(meshes)
+                for i in range(LIGHT_PASSES):
+                    tint_surface(meshes, cached[f"pigment{i}"])
+                soften_bust(meshes)
+                for i in range(LIGHT_PASSES, LIGHT_PASSES + FINISH_PASSES):
+                    if f"pigment{i}" not in cached:
+                        break
+                    tint_surface(meshes, cached[f"pigment{i}"])
+                return cached["fill"]
+        soften_bust(meshes)
+        return
+
+    grids = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        frames = Path(tmp)
+        model = frames / "sculpt.glb"
+
+        def capture(fill=None):
+            render(meshes, model, fill)
+            subprocess.run(
+                ["node", str(ROOT / "scripts/capture-portrait-fit.cjs"), model, frames],
+                cwd=ROOT,
+                check=True,
+            )
+
+        for i, params in enumerate(PASSES):
+            print(f"Fitting pass {i + 1} of {len(PASSES)}", flush=True)
+            capture()
+            if params is None:
+                offsets = surface_residual(meshes, frames)
+                grids[f"step{i}"] = offsets
+                tint_surface(meshes, offsets)
+                continue
+            positions = np.vstack([mesh[0] for mesh in meshes.values()]) / 0.0002
+            displacement, delta = estimate(positions, frames, params[0])
+            grid = np.concatenate([displacement, delta], axis=3).astype("f")
+            grids[f"step{i}"] = grid
+            apply(meshes, grid, *params)
+        # Recheck visibility after the final sculpt so the new contours
+        # retain their own shading rather than that of an adjacent surface.
+        finish_contours(meshes)
+        capture()
+        grids["final"] = surface_residual(meshes, frames)
+        tint_surface(meshes, grids["final"])
+        for i, params in enumerate(DETAIL_PASSES):
+            capture()
+            points = np.vstack([mesh[0] for mesh in meshes.values()]) / 0.0002
+            move, colour = estimate(points, frames, params[0], detail=True)
+            grid = np.concatenate([move, colour], axis=3).astype("f")
+            grids[f"detail{i}"] = grid
+            apply(meshes, grid, *params)
+        fair_surfaces(meshes)
+        cameras = json.loads((ROOT / "app/face/cameras.json").read_text())
+        fill = None
+        for i in range(LIGHT_PASSES + FINISH_PASSES):
+            # Refine the light again after rounding the end of the bust.
+            # Its normals and the extent of the chin shadow have changed.
+            if i == LIGHT_PASSES:
+                soften_bust(meshes)
+            capture(fill)
+            offsets, change = illuminate(meshes, frames, cameras, crop_ratio(frames))
+            grids[f"pigment{i}"] = offsets
+            tint_surface(meshes, offsets)
+            if fill is None:
+                fill = change
+            else:
+                combined = fill.astype("f") + 0.86 * change
+                combined /= np.maximum(1, np.linalg.norm(combined, axis=1, keepdims=True) / 120)
+                fill = np.rint(combined).astype("i1")
+        grids["fill"] = fill
+    temp = CACHE.with_suffix(".tmp")
+    with temp.open("wb") as out:
+        np.savez_compressed(out, **grids)
+    temp.replace(CACHE)
+    return fill
 
 
 def surface_residual(meshes, frames):

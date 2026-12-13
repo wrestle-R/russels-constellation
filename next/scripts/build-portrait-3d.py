@@ -7,12 +7,19 @@
 Requires data/portrait-reference.png and the approved angle-01.png through
 angle-30.png under output/face-concepts-v2. Source images are only used at build time.
 
+The build reapplies the local registration cache. To regenerate
+the fit, run the local dev server and use
+uv run --with opencv-python-headless scripts/build-portrait-3d.py --refit
+with Playwright Chromium installed or PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH set.
+
 Sculpt in the front cutout's pixel coordinates. Depth follows the side
 photograph, with the shorter, rounded jaw in the approved 07–12 studies.
-The output contains indexed solids with vertex colour.
+The output contains indexed solids with vertex colour and directional lighting.
+Each vertex carries eight signed coefficients for diffuse studio lighting.
 There are no images, animation tracks or cameras.
 """
 
+import argparse
 import json
 import struct
 from pathlib import Path
@@ -20,7 +27,7 @@ from pathlib import Path
 import numpy as np
 from numpy import cos, exp, pi, sin, sqrt
 from PIL import Image
-from portrait_registration import recompute_normals
+from portrait_registration import recompute_normals, register
 from portrait_studies import fit_geometry, paint, refine_colours
 from scipy.interpolate import CubicSpline, LinearNDInterpolator, PchipInterpolator
 from scipy.ndimage import gaussian_filter1d, map_coordinates
@@ -1116,7 +1123,7 @@ def ease_nape(meshes):
     recompute_normals(vertices, normals, faces)
 
 
-def export(meshes, path):
+def export(meshes, path, fill=None):
     """Write interoperable glTF solids in meters, with linear vertex colors."""
     model = {
         "asset": {"version": "2.0", "generator": "Portrait sculptor"},
@@ -1156,6 +1163,7 @@ def export(meshes, path):
         model["accessors"].append(desc)
         return len(model["accessors"]) - 1
 
+    cursor = 0
     triangles = 0
     for name, (p, n, linear, f) in meshes.items():
         rgba = np.column_stack((linear, np.ones(len(p))))
@@ -1164,6 +1172,12 @@ def export(meshes, path):
             "NORMAL": accessor(n, "<f4", "VEC3", 5126),
             "COLOR_0": accessor(np.rint(rgba * 65535), "<u2", "VEC4", 5123),
         }
+        if fill is not None:
+            # Pack the low-order light response into two aligned attributes.
+            light = fill[cursor : cursor + len(p)]
+            attrs["_FILL"] = accessor(light[:, :4], "i1", "VEC4", 5120)
+            attrs["_BOUNCE"] = accessor(light[:, 4:], "i1", "VEC4", 5120)
+        cursor += len(p)
         idx = accessor(f.ravel(), "<u4", "SCALAR", 5125)
         glasses = name in ("Amber lenses", "Frames", "Temples", "Hinges", "Bridge")
         audio = name in ("Ear cushions", "Headphone shells", "Headband", "Yokes")
@@ -1196,9 +1210,12 @@ def export(meshes, path):
     print(f"{len(parts)} mesh parts · {triangles:,} triangles · {path.stat().st_size:,} bytes")
 
 
+parser = argparse.ArgumentParser()
+parser.add_argument(
+    "--refit", action="store_true", help="Estimate the shared corrections from 30 live camera views"
+)
+args = parser.parse_args()
 meshes = prepare()
-finish_contours(meshes)
-fair_surfaces(meshes)
-soften_bust(meshes)
+fill = register(meshes, export, args.refit, finish_contours, fair_surfaces, soften_bust)
 ease_nape(meshes)
-export(meshes, DATA / "portrait.glb")
+export(meshes, DATA / "portrait.glb", fill)
