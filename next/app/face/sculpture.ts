@@ -1,0 +1,294 @@
+import { createParticles, portraitDistance as distance } from "./particles";
+import studyAngles from "./cameras.json";
+import { grainTile, stipple, grainSpacing } from "./stipple";
+import { angles, createOrbit, tour } from "./angles";
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+
+const unit = 0.0002;
+
+export async function mountPortrait(
+  canvas: HTMLCanvasElement,
+  bytes: ArrayBuffer,
+  onStop: () => void,
+  onView: (id: number | null) => void,
+  signal: AbortSignal,
+) {
+  const { scene: portrait, parser } = await new GLTFLoader().parseAsync(
+    bytes,
+    "",
+  );
+  const stage = canvas.parentElement!;
+  const meshes: THREE.Mesh[] = [];
+  portrait.traverse((object) => {
+    if (object instanceof THREE.Mesh) meshes.push(object);
+  });
+  function releaseModel() {
+    for (const mesh of meshes) {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+  }
+  const particleView = portrait.userData.particleView;
+  // Intermediate meshes used by the offline fitting tool have no points.
+  const samples: ArrayBuffer | undefined = Number.isInteger(particleView)
+    ? await parser.getDependency("bufferView", particleView)
+    : undefined;
+  const poses = samples ? angles : studyAngles;
+  if (signal.aborted) {
+    releaseModel();
+    throw new DOMException("Cancelled", "AbortError");
+  }
+  // Use the same per-pixel point coverage as the 2D renderer.
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    alpha: true,
+    antialias: false,
+  });
+  renderer.toneMapping = THREE.NoToneMapping;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(30, 1, 2, 3.4);
+  camera.position.z = distance;
+  scene.add(portrait);
+  const tile = grainTile();
+  const layers = { value: new THREE.Vector3() };
+  const size = { value: 1 },
+    density = { value: 1 };
+  let pixelsPerGrain = 1;
+  for (const mesh of meshes) {
+    (mesh.material as THREE.Material).dispose();
+    mesh.material = stipple(mesh, tile, layers, size, density);
+  }
+  const cloud = samples && createParticles(samples, size, density);
+  if (cloud) portrait.add(cloud);
+  const contacts = new Map<number, THREE.Vector2>();
+  const axis = new THREE.Vector3();
+  let frame = 0,
+    last = 0,
+    playing = false;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const wrap = (n: number) => THREE.MathUtils.euclideanModulo(n, tour.length);
+  const sample = createOrbit(poses);
+  const euler = new THREE.Euler();
+  const gate = new THREE.Vector3(0, 0, 1),
+    gateTarget = gate.clone();
+  function orient([yaw, pitch, roll]: number[], result: THREE.Quaternion) {
+    const rad = THREE.MathUtils.degToRad;
+    return result.setFromEuler(
+      euler.set(rad(pitch), rad(yaw), rad(roll), "ZXY"),
+    );
+  }
+  const stops = tour.map((id) => orient(poses[id - 1], new THREE.Quaternion()));
+  const target = new THREE.Quaternion();
+  let cursor = 0,
+    destination = 0,
+    velocity = 0,
+    zoom = 1;
+  let mode: "tour" | "preset" | "free" = "tour";
+  let shown: number | null = 2;
+  function render(time: number) {
+    frame = 0;
+    const dt = THREE.MathUtils.clamp((time - last) / 1000, 0.001, 0.05);
+    last = time;
+    const instant = reduced.matches;
+    const ease = instant ? 1 : 1 - Math.exp(-dt * 15);
+    let moving = playing;
+    if (playing) portrait.rotateOnWorldAxis(axis.set(0, 1, 0), dt * 0.32);
+    if (mode !== "free" && (cursor !== destination || velocity)) {
+      // Critically damped travel in view units. Consecutive wheel events
+      // keep their momentum. Interpolate adjacent rotations across the seam.
+      const error = cursor - destination;
+      const rate = 18 / Math.max(1, Math.abs(error) * 1.4);
+      const decay = Math.exp(-rate * dt);
+      const change = (velocity + rate * error) * dt;
+      cursor = destination + (error + change) * decay;
+      velocity = (velocity - rate * change) * decay;
+      if (
+        instant ||
+        (Math.abs(cursor - destination) < 0.001 && Math.abs(velocity) < 0.02)
+      ) {
+        cursor = destination = wrap(destination);
+        velocity = 0;
+      } else moving = true;
+    }
+    if (mode !== "free") {
+      const pose = sample(cursor);
+      orient(pose, mode === "preset" ? target : portrait.quaternion);
+      gateTarget.set(pose[3], -pose[4], pose[5]);
+    }
+    if (!playing && mode !== "tour") {
+      const rotation = portrait.quaternion;
+      if (instant || rotation.angleTo(target) < 0.0004) {
+        rotation.copy(target);
+        if (mode === "preset") mode = "tour";
+      } else {
+        rotation.slerp(target, contacts.size ? 1 - Math.exp(-48 * dt) : ease);
+        moving = true;
+      }
+    }
+    if (
+      mode === "tour" ||
+      instant ||
+      gate.distanceToSquared(gateTarget) < 0.00001
+    )
+      gate.copy(gateTarget);
+    else {
+      gate.lerp(gateTarget, ease);
+      moving = true;
+    }
+    // Camera framing and dolly only. The portrait has a fixed origin and
+    // physical dimensions, with one rotation shared by all its parts.
+    const offset = (1395 * unit) / 512;
+    camera.position
+      .set(-offset * gate.x, -offset * gate.y, distance)
+      .divideScalar(gate.z);
+    if (camera.zoom !== zoom) {
+      if (instant || Math.abs(camera.zoom - zoom) < 0.0002) camera.zoom = zoom;
+      else {
+        camera.zoom += (zoom - camera.zoom) * ease;
+        moving = true;
+      }
+      camera.updateProjectionMatrix();
+    }
+
+    const id = mode === "free" ? null : tour[wrap(Math.round(cursor))];
+    if (shown !== id) {
+      shown = id;
+      onView(id);
+    }
+    // Reveal finer particles as the camera zooms. At each octave the
+    // second layer becomes the first, with identical texture coordinates.
+    // Ignore the small framing corrections in the tour so that rotating
+    // never swaps particles or pulses the contrast.
+    const screen = THREE.MathUtils.smoothstep(renderer.getPixelRatio(), 1, 2);
+    const level = Math.log2(
+      (pixelsPerGrain * camera.zoom) / (2.1 + 0.26 * screen),
+    );
+    const octave = Math.floor(level);
+    const blend = THREE.MathUtils.smoothstep(level - octave, 0.02, 0.76);
+    // Compensate for variance lost when combining two independent patterns.
+    layers.value.set(
+      2 ** octave,
+      blend,
+      1 / Math.sqrt(1 - 1.84 * blend * (1 - blend)),
+    );
+    // Convert sculpt units to the 2D portrait's 1278-row sampling grid.
+    const pitch =
+      ((pixelsPerGrain / (grainSpacing / unit)) * 0.96 * 1395) / 1278;
+    density.value = pitch * camera.zoom;
+    // Preserve each original fleck's apparent diameter at native resolution.
+    // Only cap magnification beyond the resting size, where finer grains
+    // take over instead of stretching individual dots across the screen.
+    const limit = Math.max(1.6 * renderer.getPixelRatio(), pitch * 2.6);
+    size.value = THREE.MathUtils.clamp(
+      density.value * 2.6,
+      0.8 * renderer.getPixelRatio(),
+      limit,
+    );
+    renderer.render(scene, camera);
+    if (moving) requestRender();
+  }
+  function requestRender() {
+    if (!frame) frame = requestAnimationFrame(render);
+  }
+  function resize() {
+    const { clientWidth: w, clientHeight: h } = canvas;
+    const frameHeight = stage.clientHeight;
+    if (!w || !h || !frameHeight) return;
+    // The 2D layout reserves 60px and the 3D footer reserves 58px.
+    // Keep the point centres on the same pixel grid at the default zoom.
+    const units =
+      Math.min(w / 1130, (samples ? frameHeight - 2 : frameHeight) / 1395) /
+      unit;
+    camera.aspect = w / h;
+    camera.fov = THREE.MathUtils.radToDeg(
+      2 * Math.atan(h / (2 * units * distance)),
+    );
+    // Centre the lens in the framing area, leaving the entire viewport
+    // available for the curls and chin when the user zooms in or tilts.
+    const offset = (h - frameHeight) / 2 - stage.offsetTop;
+    camera.setViewOffset(
+      w,
+      h,
+      0,
+      offset + (samples ? Math.round((frameHeight * 10) / 512) : 0),
+      w,
+      h,
+    );
+    camera.updateProjectionMatrix();
+    // Match the drawing buffer to the display. Fractional browser
+    // resampling softens small particles, especially on standard DPI.
+    const ratio = Math.min(
+      window.devicePixelRatio,
+      Math.sqrt(16777216 / (w * h)),
+    );
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
+    renderer.setSize(w, h, false);
+    pixelsPerGrain = (grainSpacing * units * canvas.height) / h;
+    requestRender();
+  }
+  const observer = new ResizeObserver(resize);
+  observer.observe(canvas);
+  observer.observe(stage);
+  resize();
+
+  function freeze() {
+    mode = "free";
+    gateTarget.copy(gate);
+    velocity = 0;
+    target.copy(portrait.quaternion);
+    if (playing) {
+      playing = false;
+      onStop();
+    }
+  }
+  function spin(active: boolean) {
+    freeze();
+    last = performance.now();
+    playing = active;
+    if (active) gateTarget.set(0, 0, 1);
+    requestRender();
+  }
+  function preset(id: number) {
+    freeze();
+    mode = "preset";
+    cursor = destination = tour.indexOf(id);
+    last = performance.now();
+    requestRender();
+  }
+  function reset() {
+    freeze();
+    camera.zoom = zoom = 1;
+    camera.updateProjectionMatrix();
+    cursor = destination = 0;
+    mode = "tour";
+    portrait.quaternion.identity();
+    requestRender();
+  }
+  function zoomBy(factor: number) {
+    zoom = THREE.MathUtils.clamp(zoom * factor, 0.58, 3.6);
+    requestRender();
+  }
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  canvas.addEventListener("webglcontextrestored", requestRender, options);
+  window.addEventListener("resize", resize, options);
+  return {
+    reset,
+
+    preset,
+    spin,
+    zoom: (direction: number) => zoomBy(1.22 ** direction),
+    dispose() {
+      listeners.abort();
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      releaseModel();
+
+      cloud?.geometry.dispose();
+      cloud?.material.dispose();
+      tile.dispose();
+      renderer.dispose();
+    },
+  };
+}
