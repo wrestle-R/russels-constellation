@@ -23,6 +23,7 @@ from PIL import Image
 from portrait_studies import fit_geometry, paint, refine_colours
 from scipy.interpolate import LinearNDInterpolator, PchipInterpolator
 from scipy.ndimage import gaussian_filter1d, map_coordinates
+from scipy.spatial import cKDTree
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 photo = np.asarray(Image.open(DATA / "portrait-reference.png").convert("RGB"))
@@ -118,6 +119,8 @@ def solid(name, p, color, loop=False):
 
 def tube(name, path, radius, color, sides=9):
     """Sweep a tapered strand along a spatial curve with a transported frame."""
+    if name == "Curls":
+        curl_sections.append((len(path), sides))
     tangent = unit(np.gradient(path, axis=0))
     v = np.eye(3)[np.argmin(abs(tangent[0]))]
     axes = []
@@ -609,6 +612,102 @@ def ear(sign):
 for sign in (-1, 1):
     eye(sign)
     ear(sign)
+
+
+# Vertex spans for the main strands. Flyaways are shaded individually.
+curl_spans = []
+curl_sections = []
+
+
+def hair():
+    # Clusters of tapered helical locks, rooted on the scalp. Their plane
+    # varies with the skull normal so the waves continue over the crown.
+    pts = head.reshape(-1, 3)
+    x, y, z = pts.T
+    candidates = pts[(y < np.minimum(hairline(x, z) - 24, 594)) & (y > 47) & (abs(z + 93) > 64)]
+    roots = []
+    for p in rng.permutation(candidates)[:2800]:
+        if roots and np.min(np.sum((np.array(roots) - p) ** 2, axis=1)) < 51**2:
+            continue
+        roots.append(p)
+    # Project the locks onto the local scalp, retaining the actual height
+    # of the curls without exposing the ends where the scalp curves away.
+    scalp = pts[y < 690]
+    tree = cKDTree(scalp)
+    fibers = np.random.default_rng(613)
+    start_vertex = 0
+    for root in roots:
+        normal = unit((root - [0, 503, -17]) * [1.23, 1, 1])
+        east = unit(np.cross(normal, [0.2, 1, 0.1]))
+        north = np.cross(east, normal)
+        start = rng.uniform(0, 2 * pi)
+        length = rng.uniform(3.7, 6.2)
+        rx, ry = rng.uniform(30, 65, 2)
+        tint = rng.uniform(0.72, 1.30)
+        t = np.linspace(0, 1, 25)
+        a = start + t * length
+        # Curl diameter changes along its length. Vary the pitch of the
+        # lock as it leaves the root and unwraps into the trailing strands.
+        radius = 1 + 0.10 * sin(3 * a + start) + 0.17 * sin(a * 0.75 + rx) + 0.10 * (t - 0.5)
+        a += 0.21 * sin(2 * pi * t + start) * sin(pi * t)
+        guide = root + xyz(rx * radius * cos(a), ry * radius * sin(a), np.zeros_like(t)) @ np.array(
+            [east, north, normal]
+        )
+        dist, ids = tree.query(guide, 10)
+        weights = 1 / (1 + dist**2)
+        center = np.sum(scalp[ids] * weights[:, :, None], axis=1) / weights.sum(1, keepdims=True)
+        center = gaussian_filter1d(center, 0.83, axis=0, mode="nearest")
+        normal = unit((center - [0, 503, -17]) * [1.23, 1, 1])
+        transverse = unit(np.cross(normal, np.gradient(center, axis=0)))
+        start_piece = len(parts.get("Curls", []))
+        for k in range(5):
+            s = sin(pi * t)
+            p = (
+                center
+                + normal
+                * ((19 + k * 2.4 + 6 * sin(a + start) + 2.5 * cos(start)) * s - 20 * (1 - s) ** 3)[:, None]
+            )
+            p += transverse * ((k - 2) * 4.3 + 3.1 * sin(a * 2 + k) + 1.4 * sin(a * 4 + k))[:, None]
+            x, y, z = p.T
+            arch = 550 - 478 * sqrt(np.maximum(0, 1 - (x / 402) ** 2))
+            y += smooth(abs(z + 95), 96, 52) * np.maximum(0, arch + 8 - y)
+            hue = rgb(
+                [43, 38, 35], tint * (0.42 + 3.85 * sin(1.2 * a + start + 0.075 * k) ** 8) + 0.085 * k
+            )
+            # Each lock has a full, dark core and thinner strands that
+            # share a broad reflection as they wind around it.
+            crest = sin(a + start + 0.045 * k) ** 12
+            hue = hue * 0.70 + rgb([77, 73, 70], crest * tint)
+            tube("Curls", p, 0.18 + [5.8, 3.8, 2.4, 1.6, 1.1][k] * s**0.78, hue[:, None, :], 5)
+
+        end_vertex = start_vertex + sum(len(piece[0]) for piece in parts["Curls"][start_piece:])
+        curl_spans.append((slice(start_vertex, end_vertex), len(t), 5))
+
+        # A few fine flyaways catch light around each grouped lock.
+        for k in (-1, 1):
+            s = sin(pi * t)
+            p = center + normal * ((32 + 7 * k + 6 * cos(2 * a)) * s - 16 * (1 - s) ** 2)[:, None]
+            p += transverse * ((7 * k + 9 * sin(a * 1.7 + k)) * s)[:, None]
+            highlight = sin(a + start + k * 0.23) ** 8
+            hue = rgb([99, 96, 91], tint * (0.46 + 1.82 * highlight))
+            tube("Curls", p, 0.15 + 0.83 * s, hue[:, None, :], 4)
+
+        # Fine companion hairs run parallel for part of a lock, then fan
+        # out over the silhouette. Give each bundle one shared highlight.
+        s = sin(pi * t)
+        lift = fibers.uniform(28, 42)
+        phase = fibers.uniform(0, 2 * pi)
+        for offset in (-1, 1):
+            arc = lift + 5 * sin(a * 1.6 + phase) + offset * 1.8
+            strand = center + normal * (arc * s - 18 * (1 - s) ** 2)[:, None]
+            strand += transverse * (s * (10 * sin(a + phase) + offset * (2.8 + 1.75 * cos(a * 2))))[:, None]
+            shine = (0.20 + 1.55 * cos(a + phase + offset * 0.10) ** 10) * tint
+            color = rgb([134, 132, 129], shine)
+            tube("Curls", strand, 0.13 + 0.70 * s**0.75, color[:, None, :], 4)
+        start_vertex += sum(len(piece[0]) for piece in parts["Curls"][start_piece:])
+
+
+hair()
 
 
 def prepare():
