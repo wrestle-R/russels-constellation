@@ -269,8 +269,118 @@ export async function mountPortrait(
     zoom = THREE.MathUtils.clamp(zoom * factor, 0.58, 3.6);
     requestRender();
   }
+  const rotation = new THREE.Quaternion();
+  function turn(dx: number, dy: number) {
+    const angle = Math.hypot(dx, dy);
+    if (!angle) return;
+    if (mode !== "free" || playing) freeze();
+    target
+      .premultiply(
+        rotation.setFromAxisAngle(axis.set(dy / angle, dx / angle, 0), angle),
+      )
+      .normalize();
+    requestRender();
+  }
+  function down(e: PointerEvent) {
+    if (e.button !== 0 || contacts.size >= 2) return;
+    if (playing || cursor !== destination || mode === "preset") spin(false);
+    canvas.setPointerCapture(e.pointerId);
+    contacts.set(e.pointerId, new THREE.Vector2(e.clientX, e.clientY));
+  }
+  function move(e: PointerEvent) {
+    const p = contacts.get(e.pointerId);
+    if (!p) return;
+    if (contacts.size === 1) {
+      const scale =
+        (Math.PI / Math.min(canvas.clientWidth, stage.clientHeight)) * 1.35;
+      turn((e.clientX - p.x) * scale, (e.clientY - p.y) * scale);
+      p.set(e.clientX, e.clientY);
+    } else {
+      const [a, b] = contacts.values();
+      const before = a.distanceTo(b);
+      p.set(e.clientX, e.clientY);
+      if (before > 0) zoomBy(a.distanceTo(b) / before);
+    }
+  }
+  function up(e: PointerEvent) {
+    if (contacts.delete(e.pointerId)) requestRender();
+  }
+  function wheel(e: WheelEvent) {
+    e.preventDefault();
+    const scale = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 100 : 1;
+    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    const steps = THREE.MathUtils.clamp((delta * scale) / 100, -3, 3);
+    if (!steps) return;
+    if (e.ctrlKey || e.metaKey) zoomBy(Math.exp(-0.2 * steps));
+    else {
+      // Resume the tour at the nearest orientation after a free drag.
+      // Ease out the remaining tilt instead of cutting to a preset.
+      if (mode === "free") {
+        const nearest = stops.reduce(
+          (best, q, i) =>
+            q.angleTo(portrait.quaternion) <
+            stops[best].angleTo(portrait.quaternion)
+              ? i
+              : best,
+          0,
+        );
+        preset(tour[nearest]);
+      }
+      if (!frame) last = performance.now();
+      destination = THREE.MathUtils.clamp(
+        destination + steps,
+        cursor - 4,
+        cursor + 4,
+      );
+      requestRender();
+    }
+  }
+  function key(event: KeyboardEvent) {
+    const step = Math.PI / 8;
+    switch (event.key) {
+      case "ArrowLeft":
+        turn(-step, 0);
+        break;
+      case "ArrowRight":
+        turn(step, 0);
+        break;
+      case "ArrowUp":
+        turn(0, -step);
+        break;
+      case "ArrowDown":
+        turn(0, step);
+        break;
+      case "+":
+      case "=":
+        zoomBy(1.22);
+        break;
+      case "-":
+        zoomBy(1 / 1.22);
+        break;
+      case "Home":
+        reset();
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  }
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
+  // Rotation owns this gesture. Prevent mobile browsers from treating its
+  // release as a scroll fling and swallowing the next tap on the controls.
+  canvas.addEventListener("touchmove", (event) => event.preventDefault(), {
+    ...options,
+    passive: false,
+  });
+  canvas.addEventListener("pointerdown", down, options);
+  canvas.addEventListener("pointermove", move, options);
+  canvas.addEventListener("lostpointercapture", up, options);
+  canvas.addEventListener("pointercancel", up, options);
+  canvas.addEventListener("pointerup", up, options);
+  canvas.addEventListener("wheel", wheel, { ...options, passive: false });
+  canvas.addEventListener("keydown", key, options);
+  canvas.addEventListener("dblclick", reset, options);
   canvas.addEventListener("webglcontextrestored", requestRender, options);
   window.addEventListener("resize", resize, options);
   return {
