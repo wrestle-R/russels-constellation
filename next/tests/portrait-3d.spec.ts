@@ -629,3 +629,100 @@ for (const [width, height] of [
     }
   });
 }
+
+for (const density of [1, 2]) {
+  test.describe(`Original portrait at ${density}× pixel density`, () => {
+    test.use({
+      viewport: { width: 1100, height: 950 },
+      deviceScaleFactor: density,
+      reducedMotion: "reduce",
+      colorScheme: "dark",
+    });
+
+    test("the front matches the original glasses, expression and colours", async ({
+      page,
+    }) => {
+      test.skip(!local, "Requires the private local model");
+      await page.goto("/2D");
+      await expect(
+        page.getByRole("link", { name: "3D", exact: true }),
+      ).toHaveAttribute("href", "/");
+      const original = page.locator(".portrait-2d canvas").first();
+      await expect(original).toBeVisible();
+      await expect(page.locator(".scene-loading")).toHaveCount(0);
+      await page.mouse.move(1, 1);
+      // Align the two optical centres. Compare identical CSS pixels spanning
+      // the forehead through the chin, without resizing either portrait.
+      const captureFace = async (centre: number) =>
+        page.screenshot({
+          clip: { x: 350, y: centre - 184, width: 400, height: 464 },
+        });
+      const source = (await original.boundingBox())!;
+      const reference = await captureFace(source.y + source.height / 2 - 5);
+      await open(page);
+      const box = (await page.locator("[data-portrait-frame]").boundingBox())!;
+      const actual = await captureFace(
+        box.y + box.height / 2 - Math.round((box.height * 10) / 512),
+      );
+      const stats = await page.evaluate(
+        async (pngs) => {
+          const samples = await Promise.all(
+            pngs.map(async (png) => {
+              const image = new Image();
+              image.src = "data:image/png;base64," + png;
+              await image.decode();
+              const ctx = new OffscreenCanvas(100, 116).getContext("2d")!;
+              ctx.imageSmoothingQuality = "high";
+              ctx.drawImage(image, 0, 0, 100, 116);
+              return ctx.getImageData(0, 0, 100, 116).data;
+            }),
+          );
+          // Compare local detail as well as average colour. A global brightness
+          // score could hide a missing smile or the wrong shape of the frames.
+          function region(x: number, y: number, width: number, height: number) {
+            let sum = 0,
+              ref = 0,
+              live = 0,
+              rr = 0,
+              ll = 0,
+              cross = 0;
+            const [a, b] = samples;
+            const count = width * height;
+            for (let row = y; row < y + height; row++) {
+              for (let col = x; col < x + width; col++) {
+                const i = 4 * (row * 100 + col);
+                for (let c = 0; c < 3; c++)
+                  sum += Math.abs(a[i + c] - b[i + c]);
+                const u = a[i] + a[i + 1] + a[i + 2],
+                  v = b[i] + b[i + 1] + b[i + 2];
+                ref += u;
+                live += v;
+                rr += u * u;
+                ll += v * v;
+                cross += u * v;
+              }
+            }
+            return {
+              error: sum / (3 * count),
+              correlation:
+                (cross - (ref * live) / count) /
+                Math.sqrt(
+                  (rr - (ref * ref) / count) * (ll - (live * live) / count),
+                ),
+            };
+          }
+          return {
+            face: region(0, 0, 100, 116),
+            glasses: region(3, 30, 94, 32),
+            mouth: region(25, 78, 50, 22),
+          };
+        },
+        [reference, actual].map((image) => image.toString("base64")),
+      );
+      for (const [name, score] of Object.entries(stats)) {
+        expect.soft(score.error, name).toBeLessThan(7);
+        expect.soft(score.correlation, name).toBeGreaterThan(0.9);
+      }
+    });
+  });
+}
