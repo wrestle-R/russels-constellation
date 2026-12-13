@@ -21,7 +21,7 @@ import numpy as np
 from numpy import cos, exp, pi, sin, sqrt
 from PIL import Image
 from portrait_studies import fit_geometry, paint, refine_colours
-from scipy.interpolate import LinearNDInterpolator, PchipInterpolator
+from scipy.interpolate import CubicSpline, LinearNDInterpolator, PchipInterpolator
 from scipy.ndimage import gaussian_filter1d, map_coordinates
 from scipy.spatial import cKDTree
 
@@ -708,6 +708,95 @@ def hair():
 
 
 hair()
+
+
+def rounded(x, power=0.58):
+    return np.sign(x) * abs(x) ** power
+
+
+def lens_z(x):
+    return 412 - 0.00132 * x * x
+
+
+def glasses(sign):
+    outline = [
+        [36, 621],
+        [48, 594],
+        [92, 574],
+        [161, 564],
+        [234, 562],
+        [278, 579],
+        [288, 625],
+        [270, 684],
+        [226, 716],
+        [149, 728],
+        [91, 719],
+        [55, 689],
+        [36, 621],
+    ]
+    spline = CubicSpline(np.arange(len(outline)), outline, bc_type="periodic")
+    u, v = grid(150, 58)
+    x, y = np.moveaxis(spline(12 * u), -1, 0)
+    # Two convex faces meet at a rolled edge inside the acetate rim.
+    r = sin(v * pi)
+    x = sign * (161 + (x - 161) * r)
+    y = 641 + (y - 641) * r - 4 * sign
+    z = lens_z(x) + 6 * (1 - r * r) + 3.5 * cos(v * pi)
+    # Amber smoked glass with a warm lower edge. There is no image of an eye
+    # on either lens, including along the outer edge visible in profile.
+    c = mix([47, 36, 15], [112, 48, 20], smooth(y, 585, 738))
+    c = rgb(c, 1 + 0.27 * exp(-(((abs(x) - 224) / 68) ** 2)) - 0.21 * smooth(abs(x), 135, 44))
+    stripe = exp(-(((y + abs(x) * 0.31 - 668) / 24) ** 2))
+    c = rgb(c, 1 + 0.25 * stripe + 0.14 * noise(x, y, z, 61) + 0.11 * exp(-(((x + 198) / 66) ** 2)))
+    # Warm amber at the lower rim with a subdued reflected horizon.
+    cloud = noise(x, y, z, 29) + 0.34 * noise(x, y, z, 10)
+    c = rgb(c, 1 + 0.22 * cloud + 0.10 * smooth(y, 656, 680) - 0.22 * smooth(y, 660, 603))
+    c = mix(c, [126, 74, 37], 0.41 * smooth(y, 665, 725) * smooth(x, -93, -196))
+    horizon = exp(-(((y - 593 - 0.18 * abs(x)) / 15) ** 2)) * smooth(abs(x), 65, 143)
+    c = rgb(c, 1 + 0.40 * horizon + 0.15 * noise(x, y, z, 18))
+    c = mix(c, [131, 70, 19], 0.51 * smooth(abs(x), 205, 287) * smooth(y, 603, 696))
+    c = mix(c, [165, 78, 14], 0.37 * smooth(y, 650, 721) * smooth(abs(x), 53, 117))
+    c = rgb(c, 1 - 0.32 * exp(-(((y - 618) / 38) ** 2) - ((abs(x) - 161) / 88) ** 2))
+    solid("Amber lenses", xyz(x, y, z), c)
+    u, v = grid(162, 22)
+    v = v[:-1] * 2 * pi
+    x, y = np.moveaxis(spline(12 * u[:-1]), -1, 0)
+    dx, dy = np.moveaxis(spline(12 * u[:-1], 1), -1, 0)
+    r = 5.5 + 4.5 * smooth(y, 666, 566) + 6 * smooth(x, 246, 282)
+    out = r * (0.55 + cos(v))
+    x = sign * (x + dy / np.hypot(dx, dy) * out)
+    y -= dx / np.hypot(dx, dy) * out + sign * 4
+    z = lens_z(x) + (12 - 4 * smooth(y, 645, 708)) * sin(v)
+    shine = exp(-(((v - 1.04) / 0.32) ** 2)) * smooth(y, 601, 564)
+    # Both axes of the rim are periodic. Stitch the last cross-section
+    # back to the first so no cap triangles cross the amber glass.
+    solid(
+        "Frames",
+        xyz(x, y, z),
+        rgb([93, 82, 75], 0.56 + 0.45 * smooth(y, 638, 549) + 0.19 * sin(v) + 0.62 * shine),
+        loop=True,
+    )
+    u, v = grid(28, 64)
+    a = 2 * pi * u
+    x = sign * (299 + 24 * sin(pi * v) + 10 * rounded(cos(a)))
+    y = 591 + 13 * v - 7 * sin(pi * v) + (24 - 6 * smooth(v, 0, 0.28)) * rounded(sin(a))
+    z = lens_z(295) + 15 - 448 * v
+    solid(
+        "Temples",
+        xyz(x, y, z),
+        rgb([89, 77, 68], 0.86 + 0.31 * cos(a) + 0.33 * exp(-(((y - 583) / 4) ** 2))),
+    )
+    # Hinge pin and end plate.
+    solid("Hinges", xyz(sign * (306 + 6 * cos(a)), 592 + 14 * sin(a), 285 - 25 * v), [141, 128, 116])
+
+
+for sign in (-1, 1):
+    glasses(sign)
+u, v = grid(30, 44)
+x = (v - 0.5) * 108
+a = u * 2 * pi
+y = 594 + (12 + 7 * (x / 54) ** 2) * sin(a) - 9 * (x / 54) ** 2
+solid("Bridge", xyz(x, y, lens_z(x) + 12 * cos(a)), rgb([104, 89, 82], 1 + 0.22 * cos(a) - 0.23 * sin(a)))
 
 
 def prepare():
