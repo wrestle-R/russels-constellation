@@ -99,13 +99,14 @@ export async function mountPortrait(
       // Critically damped travel in view units. Consecutive wheel events
       // keep their momentum. Interpolate adjacent rotations across the seam.
       const error = cursor - destination;
-      const rate = 18 / Math.max(1, Math.abs(error) * 1.4);
+      const rate = 21 / Math.sqrt(Math.max(1, Math.abs(error) * 1.6));
       const decay = Math.exp(-rate * dt);
       const change = (velocity + rate * error) * dt;
       cursor = destination + (error + change) * decay;
       velocity = (velocity - rate * change) * decay;
       if (
         instant ||
+        error * (cursor - destination) <= 0 ||
         (Math.abs(cursor - destination) < 0.001 && Math.abs(velocity) < 0.02)
       ) {
         cursor = destination = wrap(destination);
