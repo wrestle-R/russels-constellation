@@ -651,10 +651,33 @@ export function stipple(
         // As zoom separates the source points the fine grains become
         // visible in their own right and need less contrast compensation.
         float separated=smoothstep(1.,1.2,2.6*density/size);
-        float gain=mix(1.91,.24,separated);
-        dotMask *= 1.+mix(gain,1.02,wide)*overlap;
-        float level=.91+.035*wide-mix(.86,.07,separated)*overlap*(1.-wide);
-        float intensity=mix(4.49-.16*separated,3.32,wide);
+        float gain=mix(1.55,.22,separated);
+        dotMask *= 1.+mix(gain+1.07*(1.-separated),2.12-.94*separated,wide)*overlap;
+        float level=.919+.026*wide-mix(.86,.07,separated)*overlap*(1.-wide);
+        // A wider, softer footprint at native size. Restore the finer
+        // pattern at inspection distance rather than enlarging the gaps.
+        float intensity=mix(4.59+1.14*separated,2.82+.26*separated,wide);
+        intensity*=mix(0.945,1.,max(wide,separated));
+        // Rims need their own contact line even between widely spaced dots.
+        intensity*=1.-.245*frame-.171*audio-.096*lens;
+        float solid=1.-wide;
+        float closeUp=smoothstep(1.,1.7,density*2.6/size);
+        float compact=(1.-smoothstep(.64,.82,density))*(1.-closeUp);
+        level-=(.105+compact*2.17)*solid*overlap*(1.-closeUp);
+        intensity*=1.+.25*solid*overlap*(1.-closeUp);
+        float macro=smoothstep(1.35,3.6,2.6*density/size);
+        // Recover bright centres when close zoom exposes the material.
+        intensity*=1.+solid*(.16+macro*.027)*(.86+.14*separated);
+        level+=solid*(.014+.041*macro);
+        // During the mip crossfade, neighbouring grains contribute to
+        // the same pixel. Compensate for their higher diffuse floor.
+        level-=solid*closeUp*(1.-macro)*.11;
+        intensity*=1.+solid*closeUp*(1.-macro)*.135;
+        intensity*=1.+closeUp*(.11+.055*wide);
+
+        level-=solid*(.015+.07*audio+.037*frame)*(1.-cover);
+        level*=1.+.03*frame+.015*lens;
+        level-=overlap*(1.-separated)*mix(1.156,0.484,wide);
         // On a small screen several dots share each pixel. Match their
         // combined light on the areas revealed by a turn.
         float packedDots=clamp(size/(density*2.6)-1.,0.,1.1);

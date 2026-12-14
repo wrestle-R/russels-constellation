@@ -156,21 +156,29 @@ export async function mountPortrait(
       shown = id;
       onView(id);
     }
-    // Reveal finer particles as the camera zooms. At each octave the
+    // Reveal finer grains every half octave. At a level boundary the
     // second layer becomes the first, with identical texture coordinates.
     // Ignore the small framing corrections in the tour so that rotating
     // never swaps particles or pulses the contrast.
-    const screen = THREE.MathUtils.smoothstep(renderer.getPixelRatio(), 1, 2);
-    const level = Math.log2(
-      (pixelsPerGrain * camera.zoom) / (2.1 + 0.26 * screen),
-    );
-    const octave = Math.floor(level);
-    const blend = THREE.MathUtils.smoothstep(level - octave, 0.02, 0.76);
+    const screen = THREE.MathUtils.smoothstep(pixelsPerGrain, 2.24, 4.37);
+    // At inspection distance, introduce the next grain layer before
+    // the enlarged grains merge. Keep native spacing at rest.
+    const inspection = THREE.MathUtils.smoothstep(camera.zoom, 1.15, 2.6);
+    const spacing =
+      (2.19 + 1.14 * screen) *
+      camera.zoom ** (0.31 - inspection * (0.06 + 0.08 * screen));
+    const level = 2 * Math.log2((pixelsPerGrain * camera.zoom) / spacing);
+    let layer = Math.floor(level);
+    let blend = THREE.MathUtils.smoothstep(level - layer, 0.05, 0.9);
+    if (blend === 1) {
+      layer++;
+      blend = 0;
+    }
     // Compensate for variance lost when combining two independent patterns.
     layers.value.set(
-      2 ** octave,
+      2 ** (layer / 2),
       blend,
-      1 / Math.sqrt(1 - 1.84 * blend * (1 - blend)),
+      1 / Math.sqrt(1 - 1.97 * blend * (1 - blend)),
     );
     // Convert sculpt units to the 2D portrait's 1278-row sampling grid.
     const pitch =
