@@ -520,3 +520,44 @@ def locks(m, fill, curl_spans, amount=1.0, arrange=0.65):
                 .reshape(-1, 8)
             )
             start = end + 2
+
+
+def neck(m, strength=1.0):
+    p, _n, _c, _f = m["Head"]
+    ring = p[1:-1].reshape(-1, 620, 3)[-121:]
+    v = ring / 0.0002
+    # Smooth the side into the base on both sides and lift the flat cap.
+    # Use the same local axis as the neck, tipped forwards 19 degrees.
+    x, y, z = v.transpose(2, 0, 1)
+    a = np.arange(620)[None, :] * 2 * pi / 620
+    a = a - 0.44 * sin(a)
+    index = np.arange(-len(ring), 0)[:, None]
+    side = sin(a)
+    back = smooth(-cos(a), 0.06, 0.68)
+    weight = smooth(index, -120, -71) * smooth(index, 0, -24)
+    oval = 0.75 * bell(index, -54, 29.0) + 0.25 * bell(index, -83, 15.0)
+    # Smooth the neck in place before rounding under the chin.
+    frame = smooth_curve(v, 7.0, axis=1, mode="wrap")
+    fair = smooth_curve(frame, 7.0, axis=0, mode="nearest")
+    left = np.maximum(0, (fair[:, :, 0] - x) * side)
+    x += (
+        strength * weight * side * (left + 0.85 + 6.8 * bell(index, -67, 15.0) + 4.0 * bell(index, -39, 12.0))
+    )
+    # Sculpt the back and sides with a longer roll below the jaw.
+    x += strength * weight * side * (5.0 * back) * oval
+    y += strength * smooth(index, -102, -76) * (fair[:, :, 1] - y) * smooth(index, 0, -24) * 0.71
+    z += strength * smooth(index, -102, -76) * (fair[:, :, 2] - z) * smooth(index, 0, -27) * 0.68
+    t = smooth(index, -89, -38)
+    # Bring the base down slightly behind the original silhouette. Soft
+    # oval underside follows a continuous tangent out of the sides.
+    y -= strength * t * (4.9 + 15.0 * smooth(index, -38, -8) + 3.0 * side**2)
+    x += strength * t * side * (3.8 * bell(index, -27, 18.0))
+    z -= strength * t * (3.0 * smooth(index, -28, -10))
+    # Lift only the nape, fading to zero before the central pole and front edge.
+    y += 29.0 * back * smooth(index, -108, -43) * smooth(index, -3, -29)
+    # Carry the curvature of the neck wall into the underside.
+    bevel = bell(index, -23, 11.0) * smooth(index, -1, -12)
+    v += 0.64 * bevel[:, :, None] * (smooth_curve(v, 4, axis=0, mode="nearest") - v)
+    ring[:] = v * 0.0002
+    p[-1, 1] -= strength * 0.0002 * 21.4
+    p[-1, 2] -= strength * 0.0002 * 3.0
