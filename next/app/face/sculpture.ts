@@ -505,6 +505,32 @@ export async function mountPortrait(
     }
   }
   function key(event: KeyboardEvent) {
+    if (
+      event.defaultPrevented ||
+      event.altKey ||
+      event.metaKey ||
+      event.ctrlKey
+    )
+      return;
+    // The native select and focused buttons own their keyboard controls.
+    if (
+      event.target !== canvas &&
+      event.target !== document.body &&
+      !["+", "=", "-", "r", "R", "0"].includes(event.key)
+    )
+      return;
+    delete canvas.dataset.pointer;
+    if (event.shiftKey && zoom >= 1) {
+      const dx =
+        Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft");
+      const dy =
+        Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp");
+      if (dx || dy) {
+        zoomBy(1, 0, 0, dx * 50, dy * 50);
+        event.preventDefault();
+        return;
+      }
+    }
     const step = Math.PI / 8;
     switch (event.key) {
       case "ArrowLeft":
@@ -526,6 +552,12 @@ export async function mountPortrait(
       case "-":
         zoomBy(1 / 1.22);
         break;
+      case " ":
+        if (!event.repeat) spin(!playing);
+        break;
+      case "r":
+      case "R":
+      case "0":
       case "Home":
         reset();
         break;

@@ -134,7 +134,7 @@ export default function Viewer() {
             ref={canvas}
             className={styles.canvas}
             tabIndex={0}
-            aria-label="Russel’s 3D portrait. Drag or use arrow keys to rotate. Scroll to turn. Pinch, Ctrl-scroll or use plus and minus to zoom. Home resets the view."
+            aria-label="Russel’s 3D portrait. Drag or use arrow keys to rotate. Scroll vertically through 30 views or horizontally to turn. Pinch, Ctrl-scroll or use plus and minus to zoom. Space toggles spin. Pan with two fingers, right or middle drag, Shift and drag, or Shift and arrow keys. Home, R or 0 resets the view."
           />
         </div>
         {ready ? (
@@ -157,8 +157,11 @@ export default function Viewer() {
               <button
                 className="icon-button"
                 aria-label="Reset view"
-                title="Reset view"
-                onClick={() => scene.current.reset()}
+                title="Reset view · R or 0"
+                onClick={(event) => {
+                  scene.current.reset();
+                  if (event.detail > 0) event.currentTarget.blur();
+                }}
               >
                 <RotateCcw size={16} />
               </button>
