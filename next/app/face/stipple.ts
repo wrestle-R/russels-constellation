@@ -384,9 +384,49 @@ export function stipple(
           ink*=mix(vec3(.68,.71,.77),vec3(1.),smoothstep(-.2,.04,dot(N,V)));
           ink+=vec3(.025,.013,.0)*skyline;
         }
-        ink+=frame*(.029+.086*strip+.048*rim)*(.38+.62*upperFrame);
-        ink+=curls*0.053*(.28*rim+glint+.14*strip)*litHair;
-        ink*=1.-.24*curls*litHair*(1.-smoothstep(.078,.25,ink.r));
+        ink+=frame*(.029+.104*strip+.058*rim)*(.38+.62*upperFrame);
+
+        // Soft, dark fabric panels keep the bevel visible in profile.
+        ink*=mix(vec3(1.),vec3(.982,.943,.901),audio);
+        ink*=1.-skin*(.005+.015*smoothstep(.012,.06,position.z));
+        ink+=lens*vec3(.048,.021,.004)*smoothstep(.0,.015,-position.y);
+
+        // Glints travel along the edges of the ear cups and headband.
+        #ifdef BAND
+          float crownLight=smoothstep(.046,.103,position.y)*smoothstep(.08,.71,normalMatrix[1].z);
+          ink+=vec3(.076,.068,.060)*(.39+.53*abs(normal.z)+.32*crownLight);
+        #endif
+        #ifdef SHELL
+          float lip=exp(-pow(abs(abs(normal.x)-.61)/.19,2.));
+          ink+=vec3(.076,.07,.064)*lip*smoothstep(.063,.086,abs(position.x));
+        #endif
+        float flange=pow(clamp(1.-abs(dot(N,V)),0.,1.),2.);
+        ink+=frame*vec3(.070,.059,.049)*(.59*flange+.7*abs(normal.y));
+        #ifdef BRIDGE
+          // A continuous highlight over the top of the saddle, with the
+          // same finish as the rim on either side.
+          float arc=smoothstep(.44,.96,normal.y);
+          ink=mix(ink,vec3(.22,.18,.158)+arc*vec3(.21,.202,.192),.48);
+        #endif
+        // Preserve a warm amber transmission below the shaded top of the lenses.
+        float pool=smoothstep(.002,.022,-position.y);
+        ink*=mix(vec3(1.),vec3(.92,.83,.71),lens);
+        ink+=lens*vec3(.052,.018,.001)*pool;
+        ink+=lens*strip*vec3(.046,.035,.023);
+        ink*=mix(vec3(1.),vec3(.973,1.036,1.04),lens);
+        ink*=mix(vec3(1.),vec3(1.035,.993,.925),skin);
+        ink+=skin*smoothstep(.05,.083,-position.z)*smoothstep(-.06,-.035,position.y)*
+          vec3(.044,.035,.029)*(.45+.55*smoothstep(.05,.175,ink.r));
+        ink+=frame*vec3(.043,.021,.008)*upperFrame;
+        // A grazing reflection travels across the clear coat.
+        ink+=frame*vec3(.026,.021,.016)*pow(max(0.,dot(R,normalize(vec3(.77,.61,.15)))),11.);
+        ink+=audio*vec3(.031,.027,.022)*smoothstep(.39,.62,base.r)*(.23+.77*abs(N.y));
+        ink*=1.-audio*.06*(1.-smoothstep(.17,.35,ink.r))-.078*frame*(1.-smoothstep(.22,.47,ink.r));
+        ink+=frame*vec3(.123,.102,.081)*(1.-upperFrame)*(.4+.6*rim);
+        #ifdef BEARD
+          // Short hairs catch a narrow warm reflection across the cheek.
+          ink+=vec3(.069,.05,.036)*smoothstep(.30,.63,base.r);
+        #endif
         gl_Position=projectionMatrix*eye;
       }`,
     fragmentShader: `
