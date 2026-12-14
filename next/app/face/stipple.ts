@@ -335,16 +335,42 @@ export function stipple(
         // Fine relief belongs to the surface. Keep the crease and the
         // nostril openings defined even where the 2D rays are oblique.
         if (skin>0.) {
+          // Cool, dark scalp below the warm, reflective curl bundles.
+          float roots=smoothstep(.042,.072,position.y);
+          roots=max(roots,smoothstep(.012,.069,-position.z)*smoothstep(-.024,.023,position.y));
+          ink=mix(ink,ink*vec3(.81,.77,.73),roots);
           vec3 q=position/.0002;
           float x=q.x-8.;
           float lip=q.y+288.2-23.*pow(abs(x/144.),2.);
           float lips=smoothstep(296.,355.,q.z)*(1.-smoothstep(112.,161.,abs(x)));
-          ink*=1.-lips*.55*exp(-pow(abs(lip)/4.4,2.));
+          ink*=1.-lips*.75*exp(-pow(abs(lip)/5.2,2.));
           ink+=lips*vec3(1.,.58,.55)*.062*exp(-pow(abs(lip+13.)/9.,2.));
+          float bridgeLight=exp(-pow(abs(x)/18.,2.)-pow(abs(q.y+71.)/66.,2.));
+          ink+=vec3(.063,.046,.027)*bridgeLight*smoothstep(350.,421.,q.z);
           float wing=abs(q.x-5.)-46.;
           float radius=length(vec2(wing/21.,(q.z-439.+.68*wing-.042*q.x)/19.));
-          float underside=smoothstep(144.,158.,-q.y)*(1.-smoothstep(188.,204.,-q.y));
-          ink*=1.+underside*(.18*exp(-pow(abs(radius-1.22)/.21,2.))-0.76*(1.-smoothstep(.57,1.12,radius)));
+          float underside=smoothstep(138.,154.,-q.y)*(1.-smoothstep(188.,204.,-q.y));
+          ink*=1.+underside*(.18*exp(-pow(abs(radius-1.22)/.21,2.))-.72*(1.-smoothstep(.73,1.29,radius)));
+
+          float brow=abs(q.x-5.);
+          float depth=smoothstep(306.,378.,q.z);
+          float band=q.y+216.+.0036*pow(brow,2.);
+          float moustache=exp(-pow(abs(band)/24.,2.))*depth*
+              (1.-smoothstep(103.,148.,brow))*smoothstep(1.,17.,brow);
+          float chin=exp(-pow(abs(q.y+406.)/68.,2.))*
+              depth*(1.-smoothstep(44.,142.,brow));
+          float furrow=exp(-pow(abs(lip+51.)/11.,2.))*lips;
+          float lower=exp(-pow(abs(lip+17.)/9.,2.))*lips;
+          float under=exp(-pow(abs(lip)/4.9,2.))*lips;
+          float philtrum=exp(-pow(abs(brow-22.)/12.,2.))*lips*exp(-pow(abs(lip-32.)/11.,2.));
+          float upper=exp(-pow(abs(lip-15.)/13.,2.))*lips;
+          float smileEdge=exp(-pow(abs(brow-131.)/12.,2.)-pow(abs(lip+4.)/19.,2.))*depth;
+          float darkWing=exp(-pow(abs(wing-5.)/23.,2.)-pow(abs(q.y+175.-.18*wing)/11.,2.))*smoothstep(389.,436.,q.z);
+          ink*=1.-0.81*(.41*moustache+.31*under+.27*furrow+.41*smileEdge+.64*darkWing);
+          ink+=0.81*(vec3(.059,.041,.034)*upper+vec3(.177,.092,.083)*lower+vec3(.039,.028,.019)*chin+.017*philtrum);
+          // Preserve the red-to-green ratio in the light above the glasses.
+          float browLight=smoothstep(.019,.054,position.z)*smoothstep(.002,.026,position.y)*(1.-roots);
+          ink*=mix(vec3(1.),vec3(1.011,.939,.964),browLight*smoothstep(.23,.45,ink.r));
           // Keep the forehead reflection warm under the cool rim light.
           ink+=vec3(.016,-.019,-.023)*smoothstep(.018,.052,position.z)*smoothstep(.002,.025,position.y);
         }
