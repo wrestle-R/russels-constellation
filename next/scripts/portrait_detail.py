@@ -142,6 +142,40 @@ def separate_strands(meshes, curl_sections):
         start = end + 2
 
 
+def finish_strands(meshes, fill, curl_sections):
+    rng = np.random.default_rng(994)
+    col = meshes["Curls"][2]
+    start = 0
+    for i, (count, width) in enumerate(curl_sections):
+        end = start + count * width
+        t = np.linspace(0, 1, count)
+        k = i % 9
+        phase = rng.uniform(0, 2 * pi)
+        v = sin(phase + t * rng.uniform(6.0, 14.0))
+        value = (
+            rng.uniform(0.83, 1.12)
+            * [0.52, 0.72, 0.83, 1.0, 1.05, 0.91, 1.23, 1.12, 0.97][k]
+        )
+        variation = value * (0.94 + 0.23 * v + 0.08 * cos(phase + 19 * t))
+        c = col[start:end].reshape(count, width, 3)
+        c[:] = np.minimum(1, c * variation[:, None, None] ** 2.2)
+        start = end + 2
+    beard = meshes["Stubble"][2].reshape(-1, 18, 3)
+    origin = meshes["Stubble"][0].reshape(-1, 18, 3).mean(1) / 0.0002
+    upper = (-origin[:, 1] < 297) & (origin[:, 2] > 315) & (abs(origin[:, 0] - 8) < 153)
+    values = rng.choice(
+        [0.072, 0.11, 0.165, 0.24, 0.47, 0.78],
+        upper.sum(),
+        p=[0.17, 0.35, 0.29, 0.11, 0.06, 0.02],
+    )
+    beard[upper] = np.minimum(
+        1.0, (values[:, None, None] * np.array([1.0, 0.87, 0.78])) ** 2.2
+    )
+    start = len(meshes["Head"][0])
+    if fill is not None:
+        fill[start : start + 18 * len(beard)].reshape(-1, 18, 8)[upper] = 0
+
+
 def groom_beard(meshes):
     # Fit to the finished jaw. Some short hairs otherwise end inside
     # the cheek when the common sculpt is registered to the front.
