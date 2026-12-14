@@ -28,6 +28,12 @@
   display: block;
   cursor: grab;
   touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
+}
+.canvas:focus-visible:not([data-pointer]) {
+  outline: 2px solid #caac84;
   outline-offset: -3px;
 }
 .canvas:active {

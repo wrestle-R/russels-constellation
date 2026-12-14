@@ -390,10 +390,21 @@ export async function mountPortrait(
     requestRender();
   }
   function down(e: PointerEvent) {
-    if (e.button !== 0 || contacts.size >= 2) return;
+    const auxiliary = e.button === 1 || e.button === 2;
+    if (contacts.size >= 2 || (e.button !== 0 && !(auxiliary && zoom >= 1)))
+      return;
+    if (auxiliary) e.preventDefault();
     if (playing || cursor !== destination || mode === "preset") spin(false);
+    panning = (e.shiftKey || auxiliary) && zoom >= 1 && !contacts.size;
+    canvas.dataset.pointer = "";
+    if (e.pointerType === "touch") stage.dataset.touching = "";
     canvas.setPointerCapture(e.pointerId);
     contacts.set(e.pointerId, new THREE.Vector2(e.clientX, e.clientY));
+    if (contacts.size === 2) {
+      pinchSpan = measurePinch();
+      pinchZoom = zoom;
+      pinchAnchor.subVectors(pinchMidpoint, panTarget);
+    }
   }
   function move(e: PointerEvent) {
     const p = contacts.get(e.pointerId);
@@ -401,13 +412,20 @@ export async function mountPortrait(
     if (contacts.size === 1) {
       const scale =
         (Math.PI / Math.min(canvas.clientWidth, stage.clientHeight)) * 1.35;
-      turn((e.clientX - p.x) * scale, (e.clientY - p.y) * scale);
+      if (panning) zoomBy(1, 0, 0, e.clientX - p.x, e.clientY - p.y);
+      else turn((e.clientX - p.x) * scale, (e.clientY - p.y) * scale);
       p.set(e.clientX, e.clientY);
     } else {
-      const [a, b] = contacts.values();
-      const before = a.distanceTo(b);
       p.set(e.clientX, e.clientY);
-      if (before > 0) zoomBy(a.distanceTo(b) / before);
+      const span = measurePinch();
+      if (!pinchSpan) return;
+      setZoom((pinchZoom * span) / pinchSpan);
+      const scale = zoom / pinchZoom;
+      setPan(
+        pinchMidpoint.x - pinchAnchor.x * scale,
+        pinchMidpoint.y - pinchAnchor.y * scale,
+        true,
+      );
     }
   }
   function up(e: PointerEvent) {
