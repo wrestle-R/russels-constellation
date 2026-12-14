@@ -681,12 +681,88 @@ export function stipple(
         // On a small screen several dots share each pixel. Match their
         // combined light on the areas revealed by a turn.
         float packedDots=clamp(size/(density*2.6)-1.,0.,1.1);
-        level+=1.30*packedDots;
+        level+=1.42*packedDots;
+        // Broad areas under the jaw lose contrast when the cut is seen
+        // edge-on. Keep the particle energy uniform at small scales.
+        #ifdef SCALP
+          float baseEdge=smoothstep(.094,.121,(-pos.y-.34*pos.z)*${tileWidth});
+          level-=.58*baseEdge*packedDots;
+        #endif
         intensity*=1.-.31*packedDots;
-        vec3 colour=ink*(level+grain*intensity*dotMask)*vec3(.983,1.002,1.053);
+        #ifdef STRAND_LIGHTING
+          intensity*=1.16;
+        #endif
+        dotMask*=1.+(.37-.15*wide)*(1.-separated)*smoothstep(.18,.63,cover);
+        vec3 colour=ink*(level+grain*intensity*dotMask)*vec3(.991,1.002,1.027);
+        #ifdef SCALP
+          // Follow the growth direction of the hair on the back of the head.
+          vec3 q=pos*220.;
+          float fade=smoothstep(146.,302.,-q.z)*smoothstep(-340.,-160.,q.y+23.*sin(q.x*.029)+7.*sin(q.x*.103))*
+                      (1.-smoothstep(28.,139.,q.y))*(1.-smoothstep(.108,.249,ink.r));
+          vec2 root=q.xy+vec2(5.*sin(q.y*.071+q.x*.04)+3.*sin(q.x*.072-q.y*.041),q.z*.32);
+          float gleam=texture2D(tile,root*vec2(.0024,.00073),-.42).r;
+          float strand=texture2D(tile,root*.00073,.08).r;
+          // Overlap short waves with the longer locks above the ears.
+          vec2 swirl=root*.00044;
+          float lock=texture2D(tile,swirl,-.55).r;
+          vec2 sweep=vec2(root.x+8.*sin(q.y*.052+q.z*.063),root.y);
+          float flyaway=texture2D(tile,sweep*vec2(.0028,.00066),-.38).r;
+          float tuft=(.21+1.19*strand)*smoothstep(.065,.66,gleam)
+            +(.09+.85*lock)*smoothstep(.13,.69,flyaway);
+          colour+=vec3(.93,.781,.641)*fade*.46*(.094+tuft)*max(0.,.62+1.9*dotMask);
+        #endif
+        // Reserve a soft luminous core for the highlights of the bevel.
+        float bevelShine=smoothstep(.35,.65,ink.r);
+        colour+=frame*.045*bevelShine*(.42+smoothstep(.10,.70,dotMask));
+        // Maintain the hue of warm highlights where several grains overlap.
+        float excess=max(colour.r-1.,0.);
+        vec3 compressed=colour/(1.+excess);
+        float white=1.-1./(1.+excess*.7);
+        colour=mix(colour,mix(compressed,vec3(1.,.90,.78),.34*white),.79);
+        #ifdef SCALP
+          float front=smoothstep(.55,1.33,pos.z);
+          float rolloff=front*smoothstep(.47,.85,colour.g);
+          colour=mix(colour,min(colour,vec3(1.,.867,.734)),rolloff*.87);
+        #endif
+        // Let the diffuse part of each particle continue through its falloff.
+        vec3 skylight=ink*vec3(1.,.96,.92);
+        float surfaceShine=(1.-wide)*(1.-separated)*(1.-smoothstep(.14,.48,cover));
+        float ambient=.15*surfaceShine+(.136*frame+.16*audio+.086*lens)*(1.-.32*wide)+0.016*(1.-wide);
+        colour=mix(max(vec3(.054),colour),skylight,ambient);
+        // Roll off the brightest headphone grains without dimming the seams.
+        colour*=1.-.14*audio*smoothstep(.42,.92,colour.g);
         colour*=1.-.13*packedDots*smoothstep(.65,1.2,colour.r);
-        colour+=vec3(.024,.036,.045)*smoothstep(.33,.58,dotMask);
-        gl_FragColor=vec4(mix(max(vec3(.054),colour),vec3(.063),cover),1.);
+        colour+=vec3(.012,.009,.006)*smoothstep(.33,.58,dotMask);
+        float diffuse=dot(colour,vec3(.299,.587,.114));
+        float excessWarmth=smoothstep(.18,.43,colour.r-colour.b);
+        colour=mix(colour,vec3(diffuse),(.028-.015*lens)*excessWarmth);
+        // Compress the core after the ambient and glint contributions.
+        // A grain can extend beyond the display gamut even on a matte face.
+        #ifdef SCALP
+          colour*=1.+.016*(1.-wide)*front*(1.-separated);
+          float warmth=front*smoothstep(.55,.88,colour.g);
+          float highlight=max(0.,colour.r-.63);
+          float midtone=smoothstep(.09,.29,colour.r)*(1.-smoothstep(.38,.64,colour.r));
+          colour*=1.+front*midtone*vec3(.052,.023,-.013);
+          colour/=1.+(.68+.2*closeUp)*front*highlight*highlight;
+          colour.gb*=1.-front*warmth*vec2(.023+.021*closeUp,.067+.016*closeUp);
+          colour=mix(colour,min(colour,vec3(1.,.844,.702)),warmth);
+        #endif
+        // Preserve a diffuse base between flecks when the grain grid
+        // separates at close range on a standard-density display.
+        float backing=(1.-wide)*(.12+.025*closeUp)*(1.-cover);
+        colour=max(colour,ink*backing);
+        // Maintain the energy of the fine grains at high pixel density.
+        colour*=1.-.022*wide*(1.-.8*packedDots);
+        #ifdef STRAND_LIGHTING
+          colour*=vec3(.941,.923,.906);
+        #endif
+        // Keep the inward bevel opaque. At the centre the smoked glass
+        // transmits a little of the eye and skin rendered beneath it.
+        vec2 eyeOffset=vec2(abs(pos.x*220.-7.)-137.,pos.y*220.+35.)/vec2(86.,44.);
+        float clearGlass=1.-smoothstep(.54,1.,length(eyeOffset));
+        float transmission=lens*(.188+.071*clearGlass)*(1.-.68*cover)*smoothstep(.045,.31,abs(pos.x));
+        gl_FragColor=vec4(mix(max(vec3(.054),colour),vec3(.063),cover),1.-transmission);
       }`,
   });
 }
