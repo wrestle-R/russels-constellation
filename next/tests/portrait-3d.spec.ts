@@ -179,6 +179,47 @@ test("a close inspection can pan across a profile without rotating it", async ({
   await expect(page.getByText("Shift + drag to pan")).toBeHidden();
 });
 
+test("wheel bursts, horizontal turns and Ctrl-scroll preserve their separate controls", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { canvas, capture } = await open(page);
+  const menu = page.getByLabel("Portrait angle");
+  const front = await capture();
+  // Multiple events in the same animation frame must not drop notches.
+  const scroll = (deltaY: number, count: number) =>
+    canvas.evaluate(
+      (el, { deltaY, count }) => {
+        for (let n = 0; n < count; n++)
+          el.dispatchEvent(
+            new WheelEvent("wheel", { deltaY, cancelable: true }),
+          );
+      },
+      { deltaY, count },
+    );
+  await scroll(60, 30);
+  await expect(menu).toHaveValue(String(tour[18]));
+  await scroll(60, 20);
+  await expect(menu).toHaveValue("2");
+  await expect.poll(async () => (await capture()).equals(front)).toBe(true);
+  await canvas.hover();
+  await page.mouse.wheel(100, 0);
+  await expect(menu).toHaveValue("");
+  expect((await capture()).equals(front)).toBe(false);
+  await page.mouse.wheel(-100, 0);
+  await expect.poll(async () => (await capture()).equals(front)).toBe(true);
+  await page.getByLabel("Reset view").click();
+  await canvas.hover();
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up("Control");
+  await expect(page.getByText("Shift + drag to pan")).toBeVisible();
+  await expect(menu).toHaveValue("2");
+  expect((await capture()).equals(front)).toBe(false);
+  await page.mouse.wheel(0, 100);
+  await expect(menu).toHaveValue("10");
+});
+
 test("the downloadable GLB has rigid mesh parts without morphs or image layers", async ({
   request,
 }) => {
