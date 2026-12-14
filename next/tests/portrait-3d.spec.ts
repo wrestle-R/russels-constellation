@@ -220,6 +220,65 @@ test("wheel bursts, horizontal turns and Ctrl-scroll preserve their separate con
   await expect(menu).toHaveValue("10");
 });
 
+test("pinching above or below the glasses keeps the chosen feature under the fingers", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: "reduce",
+    deviceScaleFactor: 1,
+  });
+  try {
+    const { capture } = await open(page);
+    const front = await capture();
+    const touch = await page.context().newCDPSession(page);
+    async function pinch(y: number) {
+      for (const radius of [50, 75, 100, 0]) {
+        await touch.send("Input.dispatchTouchEvent", {
+          type: !radius
+            ? "touchEnd"
+            : radius === 50
+              ? "touchStart"
+              : "touchMove",
+          touchPoints: radius
+            ? [195 - radius, 195 + radius].map((x, id) => ({ x, y, id }))
+            : [],
+        });
+      }
+      // At 2x a 120px change in anchor should translate the image by
+      // exactly 120px in the opposite direction, without changing pose.
+      return page.screenshot({
+        clip: { x: 110, y: 820 - y, width: 170, height: 80 },
+      });
+    }
+    const hair = await pinch(370);
+    await page.getByLabel("Reset view").tap();
+    expect((await capture()).equals(front)).toBe(true);
+    const mouth = await pinch(490);
+    const error = await page.evaluate(
+      async (sources) => {
+        const ctx = new OffscreenCanvas(170, 80).getContext("2d")!;
+        const [a, b] = await Promise.all(
+          sources.map(async (src) => {
+            const img = new Image();
+            img.src = "data:image/png;base64," + src;
+            await img.decode();
+            ctx.drawImage(img, 0, 0);
+            return ctx.getImageData(0, 0, 170, 80).data;
+          }),
+        );
+        return a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
+      },
+      [hair.toString("base64"), mouth.toString("base64")],
+    );
+    expect(error).toBeLessThan(2);
+  } finally {
+    await page.close();
+  }
+});
+
 test("the downloadable GLB has rigid mesh parts without morphs or image layers", async ({
   request,
 }) => {
