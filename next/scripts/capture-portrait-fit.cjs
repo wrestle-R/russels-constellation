@@ -25,7 +25,7 @@ async function capture() {
     // frame determines the model's scale independently of that extra space.
     const box = await page.locator("[data-portrait-frame]").boundingBox();
     const crop = 680;
-    if (box.height < crop || box.width / box.height < 1130 / 1395)
+    if (box.height < crop || box.width / box.height < 1440 / 1395)
       throw Error("The portrait no longer fits the calibration viewport.");
     await writeFile(
       join(directory, "bounds.json"),

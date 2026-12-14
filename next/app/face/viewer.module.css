@@ -16,7 +16,7 @@
   position: absolute;
   /* Align with the 2D optical centre when there is room above the
      controls. Keep the camera frame inside the viewport on short screens. */
-  --top: clamp(6px, min(23px + 1.95cqh, 4.5cqh - 3px), 56px);
+  --top: clamp(6px, min(23px + 1.95cqh, 6cqh - 32px), 56px);
   --bottom: calc(58px - var(--top) + env(safe-area-inset-bottom));
   inset: var(--top) 0 var(--bottom);
 }

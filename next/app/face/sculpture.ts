@@ -56,13 +56,25 @@ export async function mountPortrait(
   const size = { value: 1 },
     density = { value: 1 };
   let pixelsPerGrain = 1;
+  let uprightScale = 1,
+    framing = 1,
+    tangent = 1;
   for (const mesh of meshes) {
     (mesh.material as THREE.Material).dispose();
     mesh.material = stipple(mesh, tile, layers, size, density);
   }
   const cloud = samples && createParticles(samples, size, density);
-  if (cloud) portrait.add(cloud);
+  if (cloud) {
+    // Draw the attached dots after the amber glass has written its depth.
+    cloud.renderOrder = 1;
+    portrait.add(cloud);
+  }
   const contacts = new Map<number, THREE.Vector2>();
+  const pan = new THREE.Vector2();
+  const panTarget = new THREE.Vector2();
+  let panning = false;
+  let opticalOffset = 0,
+    frameSpan = 0;
   const axis = new THREE.Vector3();
   let frame = 0,
     last = 0,
@@ -144,16 +156,44 @@ export async function mountPortrait(
     camera.position
       .set(-offset * gate.x, -offset * gate.y, distance)
       .divideScalar(gate.z);
-    if (camera.zoom !== zoom) {
-      if (instant || Math.abs(camera.zoom - zoom) < 0.0002) camera.zoom = zoom;
-      else {
-        camera.zoom += (zoom - camera.zoom) * ease;
-        moving = true;
-      }
+    // The crown and chin only need the full width during a roll. Ordinary
+    // yaw, pitch and all 30 stops stay at the same larger mobile scale.
+    const { x, y, z, w } = portrait.quaternion;
+    const roll = Math.abs(2 * (x * y - z * w));
+    const fit =
+      1 +
+      (uprightScale - 1) * (1 - THREE.MathUtils.smoothstep(roll, 0.23, 0.68));
+    if (framing !== fit) {
+      framing = fit;
+      camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tangent / framing));
       camera.updateProjectionMatrix();
     }
-
-    const id = mode === "free" ? null : tour[wrap(Math.round(cursor))];
+    if (camera.zoom !== zoom || !pan.equals(panTarget)) {
+      // Interpolate scale and translation together so the point between
+      // two fingers stays put throughout the gesture, including its tail.
+      const snap =
+        instant ||
+        contacts.size === 2 ||
+        (panning && contacts.size === 1) ||
+        (Math.abs(camera.zoom - zoom) < 0.0002 &&
+          pan.distanceToSquared(panTarget) < 0.001);
+      if (snap) {
+        camera.zoom = zoom;
+        pan.copy(panTarget);
+      } else {
+        camera.zoom += (zoom - camera.zoom) * ease;
+        pan.lerp(panTarget, ease);
+        moving = true;
+      }
+      frameCamera();
+    }
+    // A fractional scroll stays continuous, but do not label the pose
+    // as the next stop before the wheel has covered a full interval.
+    const stop = Math.round(cursor);
+    const id =
+      mode === "free" || Math.abs(cursor - stop) > 0.015
+        ? null
+        : tour[wrap(stop)];
     if (shown !== id) {
       shown = id;
       onView(id);
@@ -185,11 +225,14 @@ export async function mountPortrait(
     // Convert sculpt units to the 2D portrait's 1278-row sampling grid.
     const pitch =
       ((pixelsPerGrain / (grainSpacing / unit)) * 0.96 * 1395) / 1278;
-    density.value = pitch * camera.zoom;
+    density.value = pitch * camera.zoom * framing;
     // Preserve each original fleck's apparent diameter at native resolution.
     // Only cap magnification beyond the resting size, where finer grains
     // take over instead of stretching individual dots across the screen.
-    const limit = Math.max(1.6 * renderer.getPixelRatio(), pitch * 2.6);
+    const limit = Math.max(
+      1.6 * renderer.getPixelRatio(),
+      pitch * framing * 2.6,
+    );
     size.value = THREE.MathUtils.clamp(
       density.value * 2.6,
       0.8 * renderer.getPixelRatio(),
@@ -201,31 +244,36 @@ export async function mountPortrait(
   function requestRender() {
     if (!frame) frame = requestAnimationFrame(render);
   }
+  function frameCamera() {
+    const { clientWidth: w, clientHeight: h } = canvas;
+    camera.setViewOffset(w, h, -pan.x, opticalOffset - pan.y, w, h);
+  }
   function resize() {
     const { clientWidth: w, clientHeight: h } = canvas;
     const frameHeight = stage.clientHeight;
     if (!w || !h || !frameHeight) return;
     // The 2D layout reserves 60px and the 3D footer reserves 58px.
     // Keep the point centres on the same pixel grid at the default zoom.
-    const units =
-      Math.min(w / 1130, (samples ? frameHeight - 2 : frameHeight) / 1395) /
-      unit;
+    // Use the wider of the two margins for a sideways head. The fixed
+    // grain coordinates are independent of the small change in framing.
+    const height = (samples ? frameHeight - 2 : frameHeight) / 1395;
+    const units = Math.min(w / 1440, height) / unit;
+    uprightScale = Math.min(w / 1280, height) / (units * unit);
     camera.aspect = w / h;
-    camera.fov = THREE.MathUtils.radToDeg(
-      2 * Math.atan(h / (2 * units * distance)),
-    );
+    tangent = h / (2 * units * distance);
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(tangent / framing));
     // Centre the lens in the framing area, leaving the entire viewport
     // available for the curls and chin when the user zooms in or tilts.
     const offset = (h - frameHeight) / 2 - stage.offsetTop;
-    camera.setViewOffset(
-      w,
-      h,
-      0,
-      offset + (samples ? Math.round((frameHeight * 10) / 512) : 0),
-      w,
-      h,
-    );
-    camera.updateProjectionMatrix();
+    opticalOffset =
+      offset + (samples ? Math.round((frameHeight * 10) / 512) : 0);
+    if (frameSpan) {
+      const scale = Math.min(w, frameHeight) / frameSpan;
+      pan.multiplyScalar(scale);
+      panTarget.multiplyScalar(scale);
+    }
+    frameSpan = Math.min(w, frameHeight);
+    frameCamera();
     // Match the drawing buffer to the display. Fractional browser
     // resampling softens small particles, especially on standard DPI.
     const ratio = Math.min(
@@ -261,6 +309,7 @@ export async function mountPortrait(
   }
   function preset(id: number) {
     freeze();
+    panTarget.set(0, 0);
     mode = "preset";
     cursor = destination = tour.indexOf(id);
     last = performance.now();
