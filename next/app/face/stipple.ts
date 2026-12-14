@@ -482,6 +482,41 @@ export function stipple(
           ink+=vec3(.094,.076,.057)*streak*width*shine;
           ink+=.047*fringe*streak*key*vec3(1.,.77,.54);
         #endif
+        #ifdef SCALP
+          // Carry the skin tone continuously into the underside. The plane of
+          // the cut slopes up towards the nape, so height alone leaves a seam.
+          vec3 p=position/.0002;
+          float depth=-p.y-.34*(p.z+153.);
+          float baseBlend=smoothstep(376.,567.,depth)*(1.-smoothstep(97.,198.,p.z));
+          float incline=-normalMatrix[1].z;
+          float shade=1.-.08*smoothstep(421.,656.,depth);
+          float neckBounce=1.-.66*smoothstep(.02,.79,-incline);
+          float neckEdge=1.+.12*dot(N,L)*(1.-smoothstep(464.,605.,depth));
+          float reflected=smoothstep(90.,229.,abs(p.x-6.));
+          vec3 throat=(vec3(.564,.35,.192)+reflected*vec3(.054,.032,.021))*shade*neckBounce*neckEdge;
+          ink=mix(ink,throat,0.58*baseBlend);
+          // The cap turns under the nape on an oblique axis. Let the
+          // grazing light die away as the surface rounds underneath.
+          float facing=dot(normal,normalize(vec3(0.,-1.,-.34)));
+          float below=dot(vec2(normalMatrix[1].z,normalMatrix[2].z),normalize(vec2(-1.,-.34)));
+          float roll=smoothstep(-.37,.98,facing);
+          float cut=smoothstep(411.,674.,depth-0.54*(p.z+141.));
+          float floorFill=smoothstep(.57,.98,below);
+          float cap=smoothstep(358.,571.,depth);
+          float falloff=.045+.48*floorFill;
+          ink*=1.-cap*falloff*(.70*cut+.19*roll+.11);
+          // Diffuse bounce from below keeps the rounded end visible. Fade
+          // by the local normal so the perimeter shares the same shadow.
+          float underside=cap*floorFill;
+          vec2 radius=vec2((p.x-6.)/270.,(p.z+139.)/220.);
+          float hollow=1.-smoothstep(.04,.94,dot(radius,radius));
+          float reflectedLight=.172-.025*hollow+.031*(1.-roll)+.018*dot(N,L);
+          ink=mix(ink,reflectedLight*vec3(1.,.723,.56),underside*(.62+.26*roll));
+          // Contact shadow in the hollow under the jaw.
+          float throatLine=exp(-pow(abs(p.y+451.+.0022*(p.x-7.)*(p.x-7.))/80.,2.));
+          float shadow=throatLine*smoothstep(-95.,113.,p.z)*(1.-smoothstep(255.,338.,p.z));
+          ink*=1.-.147*shadow;
+        #endif
         gl_Position=projectionMatrix*eye;
       }`,
     fragmentShader: `
