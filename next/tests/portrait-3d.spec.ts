@@ -594,6 +594,99 @@ test("one wheel notch passes through intermediate angles at constant scale", asy
   await expect(menu).not.toHaveValue("");
 });
 
+test("fine dots move continuously in a slow drag at normal and close zoom", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 950 });
+  // Give each equal pointer step its own frame without time-based easing.
+  // The lens should travel the same screen distance at both zoom levels.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { canvas } = await open(page);
+  for (const close of [false, true]) {
+    if (close) {
+      await page.getByLabel("Reset view").click();
+      for (let i = 0; i < 6; i++) await page.getByLabel("Zoom in").click();
+    }
+    await page.mouse.move(550, 510);
+    await page.mouse.down();
+    const result = await canvas.evaluate(async (node: HTMLCanvasElement) => {
+      const side = 256;
+      const ctx = new OffscreenCanvas(side, side).getContext("2d", {
+        willReadFrequently: true,
+      })!;
+      let previous: Float32Array | undefined, before: Float32Array | undefined;
+      let first: Float32Array | undefined;
+      let jumps = 0,
+        change = 0,
+        detail = 0,
+        samples = 0;
+      const dx = 0.13;
+      for (let step = 1; step <= 20; step++) {
+        node.dispatchEvent(
+          new PointerEvent("pointermove", {
+            pointerId: 1,
+            clientX: 550 + step * dx,
+            clientY: 510,
+            buttons: 1,
+          }),
+        );
+        await new Promise(requestAnimationFrame);
+        ctx.clearRect(0, 0, side, side);
+        ctx.drawImage(
+          node,
+          Math.floor((side - node.width) / 2),
+          Math.floor((side - node.height) / 2),
+        );
+        const pixels = ctx.getImageData(0, 0, side, side).data;
+        const frame = new Float32Array(side * side);
+        for (let i = 0; i < frame.length; i++) {
+          const j = i * 4;
+          const light = (frame[i] =
+            (pixels[j] + pixels[j + 1] + pixels[j + 2]) / 3);
+          if (!before || !previous || i % side === 0) continue;
+          // A point moving across a pixel can change its brightness quickly.
+          // Compare successive changes to detect abrupt flashes and dropouts.
+          const delta = light - previous[i];
+          if (Math.abs(delta - (previous[i] - before[i])) > 32) jumps++;
+          change += Math.abs(delta);
+          detail += Math.abs(light - frame[i - 1]);
+          samples++;
+        }
+        before = previous;
+        previous = frame;
+        first ??= frame;
+      }
+      // Match the two lens edges and the bridge over a horizontal shift.
+      // If close-up rotation is too sensitive, the best offset will grow
+      // in proportion to the zoom even while the motion looks smooth.
+      const costs = Array.from({ length: 20 }, (_, shift) => {
+        let error = 0;
+        for (let y = 0; y < side / 2; y++) {
+          for (let x = 20; x < side - 20; x++) {
+            const i = y * side + x;
+            error += Math.abs(first![i] - previous![i + shift]);
+          }
+        }
+        return error;
+      });
+      return {
+        travel: costs.indexOf(Math.min(...costs)),
+        jumps: jumps / samples,
+        motion: change / samples,
+        detail: detail / samples,
+      };
+    });
+    await page.mouse.up();
+    const label = close ? "close up" : "normal size";
+    expect.soft(result.travel, label).toBeGreaterThanOrEqual(2);
+    expect.soft(result.travel, label).toBeLessThanOrEqual(4);
+    // A frozen frame or a blurry render would also suppress flashes.
+    expect.soft(result.motion, label).toBeGreaterThan(4);
+    expect.soft(result.detail, label).toBeGreaterThan(35);
+    expect.soft(result.jumps, label).toBeLessThan(0.1);
+  }
+});
+
 // Sample the one-pixel particles at high DPI before reducing to the
 // approved 512px studies. A single screen sample per fleck aliases when
 // rescaled. The native display comparison below checks the unscaled result.
