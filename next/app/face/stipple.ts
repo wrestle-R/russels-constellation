@@ -311,7 +311,8 @@ export function stipple(
         cover=0.;
         #ifdef SURFACE_SAMPLES
           vec2 factor=contribution(normal,normalMatrix*normal,V,position);
-          cover=_pigment.a*factor.x;
+          float opticalWindow=lens*eyeWindow(position/.0002);
+          cover=_pigment.a*factor.x*(1.-.24*opticalWindow);
           vec3 albedo=min(vec3(1.08,1.015,.99),pow(_pigment.rgb,vec3(.92))*1.30)*vec3(.39,.36,.33)+vec3(.021);
           vec3 lamp=normalize(vec3(-.5,.85,.65));
           float dome=max(0.,dot(N,lamp))-max(0.,dot(normal,lamp));
@@ -322,8 +323,11 @@ export function stipple(
           albedo=albedo*(1.+.16*dome)+clamp(.45*bounce,-.055,.055);
           float receiving=smoothstep(.015,.42,normal.z);
           float detail=smoothstep(.036,.06,-position.y)*(1.-smoothstep(.019,.041,abs(position.x)));
-          float sourceWeight=(.09+skin*(.19+.55*detail)+lens*.49+frame*.08)*mix(.42,1.,receiving)*_pigment.a;
-          ink=mix(ink,albedo,sourceWeight);
+          // Let the smooth lighting take over from projected albedo noise
+          // across the brow and cheek as the camera moves closer.
+          float inspect=smoothstep(1.05,2.45,density*2.6/size);
+          float sourceWeight=(.09+skin*(.19*(1.-.54*inspect)+.55*detail)+lens*.49+frame*.08)*mix(.42,1.,receiving)*_pigment.a;
+          ink=mix(ink,albedo,sourceWeight*(1.-.62*opticalWindow));
           cover=cover*.55/(1.-cover*.45);
           float overlap=clamp(size/(density*2.6)-1.,0.,1.1);
           cover+=.22*overlap*cover*(1.-cover);
