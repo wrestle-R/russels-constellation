@@ -355,6 +355,80 @@ def fill_locks(vertices, sections, outside, amount):
         rings += radial * np.minimum(1.25, width / np.maximum(0.15, radius))[:, None, None]
 
 
+def shape_bridge(vertices):
+    """Ease the acetate saddle into the inside of each rim in cutout coordinates."""
+    rings = vertices[:-2].reshape(-1, 30, 3)
+    t = np.linspace(-1, 1, len(rings))
+    side, u = np.sign(t), abs(t)
+    # The shallow top bevel and the arch over the nose meet the slightly
+    # asymmetric rims at different heights. Hide each cap inside the frame.
+    top = PchipInterpolator([0, 0.26, 0.55, 0.77, 0.90, 1], [43, 44.5, 48.5, 53.8, 56.5, 53.5])(u)
+    bottom = PchipInterpolator([0, 0.17, 0.32, 0.46, 0.64, 0.82, 1], [21, 19.5, 14, 11, 29, 41, 49])(u)
+    top += side * 2.1 * u
+    bottom += side * 3.1 * u
+    angle = np.arange(30) * 2 * np.pi / 30
+    taper = 1 - 0.93 * np.clip((u - 0.67) / 0.33, 0, 1) ** 1.65
+    mid = (top + bottom) / 2
+    depth = 424.0 - 3.9 * u * u
+    rings[:, :, 0] = (6 + side * u * (49.0 + side * 0.8))[:, None] * 0.0002
+    rings[:, :, 1] = (mid[:, None] - 0.5 * (top - bottom)[:, None] * np.sin(angle)) * 0.0002
+    rings[:, :, 2] = (depth[:, None] + (10.0 * taper)[:, None] * np.cos(angle)) * 0.0002
+    vertices[-2:] = rings[[0, -1]].mean(axis=1)
+
+
+def unfold_surface(vertices, normals, faces):
+    """Relax individual folds left by fitting the outline and curling the hair.
+
+    A thin strip can double back on itself at a tight turn, exposing the
+    wrong side of a triangle as the light moves. Constrain its signed area
+    along the local surface normal, without smoothing the whole lock.
+    """
+    def projected_area(points, directions, triangles):
+        a, b, c = points[triangles].transpose(1, 0, 2)
+        cross = np.cross(b - a, c - a)
+        guide = directions[triangles].sum(axis=1)
+        guide /= np.maximum(1e-12, np.linalg.norm(guide, axis=1, keepdims=True))
+        return np.einsum("ij,ij->i", cross, guide), np.linalg.norm(cross, axis=1), guide
+
+    for _ in range(6):
+        signed, area, _ = projected_area(vertices, normals, faces)
+        folded = signed < 0.046 * area
+        if not folded.any():
+            return
+        # Revisit all neighbouring triangles. Two further rings of faces
+        # supply complete vertex normals at the edge of the working patch.
+        active = np.zeros(len(vertices), bool)
+        active[faces[folded]] = True
+        interior = faces[active[faces].any(axis=1)]
+        patch = interior
+        for _ in range(2):
+            active[patch] = True
+            patch = faces[active[faces].any(axis=1)]
+        ids, local = np.unique(patch, return_inverse=True)
+        points = vertices[ids].astype(float) / 0.0002
+        directions = normals[ids].astype(float)
+        triangles = np.searchsorted(ids, interior)
+        for _ in range(22):
+            recompute_normals(points, directions, local.reshape(-1, 3))
+            signed, area, guide = projected_area(points, directions, triangles)
+            folded = signed < 0.065 * area
+            if not folded.any():
+                break
+            tri = triangles[folded]
+            a, b, c = points[tri].transpose(1, 0, 2)
+            gradient = np.cross(np.stack([b - c, c - a, a - b], 1), guide[folded, None])
+            norm = np.sum(gradient * gradient, axis=(1, 2))
+            # A small area floor relative to edge length keeps a sliver from
+            # collapsing to zero as it turns back towards the surface.
+            step = (0.42 * area[folded] + 0.007 * norm - signed[folded]) / np.maximum(1e-10, norm)
+            delta = np.zeros_like(points)
+            np.add.at(delta, tri, gradient * step[:, None, None])
+            count = np.bincount(tri.ravel(), minlength=len(points))
+            points += delta * 1.08 / np.maximum(1, count[:, None] ** 0.76)
+        vertices[ids] = points * 0.0002
+        recompute_normals(vertices, normals, faces)
+
+
 def fit_cutout(meshes, triangles, offsets, alpha, dots, curl_sections):
     points = [part[0] for part in meshes.values()]
     pos = np.vstack(points) / 0.0002
@@ -368,11 +442,13 @@ def fit_cutout(meshes, triangles, offsets, alpha, dots, curl_sections):
         if (hits >= 0).all():
             break
         fill_locks(meshes["Curls"][0], curl_sections, dots[hits < 0], amount)
+    shape_bridge(meshes["Bridge"][0])
     for vertices, normals, _, faces in meshes.values():
         recompute_normals(vertices, normals, faces)
+        unfold_surface(vertices, normals, faces)
 
 
-def surface_samples(meshes, photo, curl_sections):
+def surface_samples(meshes, photo, curl_sections, *, fit=True):
     """Return the surface pigment and a compact array of 3D points.
 
     Each ray is traced against the entire assembled head. A dot on a lens
@@ -387,7 +463,8 @@ def surface_samples(meshes, photo, curl_sections):
     points, normals, _, faces = zip(*meshes.values())
     offsets = np.cumsum([0] + [len(p) for p in points[:-1]])
     triangles = np.vstack([f + n for f, n in zip(faces, offsets)]).astype("i")
-    fit_cutout(meshes, triangles, offsets, photo[:, :, 3], coords, curl_sections)
+    if fit:
+        fit_cutout(meshes, triangles, offsets, photo[:, :, 3], coords, curl_sections)
     owners = np.repeat(np.arange(len(meshes)), [len(f) for f in faces])
     pos = np.vstack(points) / 0.0002
     xy = project_front(pos)
