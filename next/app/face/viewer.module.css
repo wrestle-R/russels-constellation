@@ -40,7 +40,7 @@
 }
 .footer {
   position: absolute;
-  bottom: max(8px, env(safe-area-inset-bottom));
+  bottom: max(4px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -70,8 +70,8 @@
   align-items: center;
   justify-content: center;
   width: 90px;
-  height: 40px;
-  border-radius: 20px;
+  height: 44px;
+  border-radius: 22px;
   background: var(--surface);
   box-shadow: var(--paper-shadow);
   border: 1px solid var(--line);
@@ -82,8 +82,9 @@
 }
 .views select {
   position: absolute;
-  inset: 0;
-  width: 100%;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
   opacity: 0;
   cursor: pointer;
 }
@@ -144,10 +145,10 @@
 }
 @media (max-width: 600px) {
   .footer {
-    left: max(50%, 222px);
     gap: 5px;
     bottom: max(14px, env(safe-area-inset-bottom));
   }
+
   .views,
   .footer button {
     width: 82px;

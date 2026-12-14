@@ -221,9 +221,9 @@ export default function Viewer() {
                   <option value="" disabled>
                     Choose a view
                   </option>
-                  {angles.map((_, i) => (
-                    <option key={i} value={i + 1}>
-                      {angleLabel(i)}
+                  {angles.map((_, index) => (
+                    <option key={index} value={index + 1}>
+                      {angleLabel(index)}
                     </option>
                   ))}
                 </select>
