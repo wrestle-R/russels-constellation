@@ -44,36 +44,44 @@ export function grainTile() {
       p.y = THREE.MathUtils.euclideanModulo(p.y, side);
     }
   }
-  const tile = document.createElement("canvas");
-  tile.width = tile.height = size;
-  const ctx = tile.getContext("2d")!;
-  ctx.fillStyle = "black";
-  ctx.fillRect(0, 0, size, size);
-  // One red channel stores the area covered by each particle.
-  for (const p of dots) {
-    const radius = 4.12 + random() * 1.86;
-    const luminance = 0.59 + 0.41 * random();
-    ctx.fillStyle = "rgba(255,0,0," + luminance + ")";
-    for (const dx of [-size, 0, size]) {
-      for (const dy of [-size, 0, size]) {
-        const x = p.x * (size / side) + dx;
-        const y = p.y * (size / side) + dy;
-        if (
-          x < -radius ||
-          y < -radius ||
-          x > size + radius ||
-          y > size + radius
-        )
-          continue;
-        ctx.beginPath();
-        ctx.arc(x, y, radius, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
+  const bytes = new Uint8Array(size * size * 4);
+  function store(index: number, value: number) {
+    bytes[index] = Math.min(255, bytes[index] + Math.round(value));
   }
-  const texture = new THREE.CanvasTexture(tile);
+  const sigma = 17.0 / 256;
+  for (const p of dots) {
+    const x = p.x * 16,
+      y = p.y * 16;
+    const sizeScale = 0.9 + 0.2 * random();
+    const intensity = 0.72 + 0.28 * random();
+    // The alpha channel holds a second, elongated impression. Vary the
+    // direction periodically so neighbouring strokes flow across tile edges.
+    const angle = 1.3 * Math.sin(x * Math.PI / 128) + Math.cos(y * Math.PI / 64);
+    const along = Math.cos(angle), across = Math.sin(angle);
+    for (let j = -11; j <= 11; j++)
+      for (let i = -11; i <= 11; i++) {
+        const u = Math.floor(x) + i,
+          v = Math.floor(y) + j;
+        const d2 = (u + 0.5 - x) ** 2 + (v + 0.5 - y) ** 2;
+        const index = ((u & 1023) + (v & 1023) * size) * 4;
+        const mass = 255 * intensity * Math.exp((-d2 * sigma) / sizeScale);
+        // Preserve the signed displacement to the centre of each grain in
+        // the green and blue channels. Weight it by opacity for mipmaps.
+        const dx = u + 0.5 - x, dy = v + 0.5 - y;
+        const a = (along * dx + across * dy) / 1.85;
+        const b = (along * dy - across * dx) * 1.85;
+        store(index + 3, 255 * intensity * Math.exp((-(a * a + b * b) * sigma) / sizeScale));
+        store(index, mass);
+        store(index + 1, mass * (0.5 + (u + 0.5 - x) * 0.056));
+        store(index + 2, mass * (0.5 + (v + 0.5 - y) * 0.056));
+      }
+  }
+  const texture = new THREE.DataTexture(bytes, size, size, THREE.RGBAFormat);
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.anisotropy = 4;
   return texture;
 }
 
@@ -160,6 +168,7 @@ export function stipple(
       }
       varying float cover;
       varying vec3 pos, weights, ink;
+      varying vec2 plane;
       #ifdef STUDIO_FILL
         attribute vec4 _fill, _bounce;
       #endif
@@ -307,6 +316,7 @@ export function stipple(
         ink+=(curls+skin)*hair*darkHair*vec3(1.,.91,.83)*(.032+.094*edgeLight);
         ink+=lens*vec3(.024,.017,.012)*(1.-smoothstep(.13,.28,ink.r));
         pos=position/${tileWidth};
+        plane=(modelViewMatrix*vec4(pos,0.)).xy;
         weights=abs(normal);
         cover=0.;
         #ifdef SURFACE_SAMPLES
@@ -564,30 +574,78 @@ export function stipple(
     fragmentShader: `
       varying float cover;
       varying vec3 pos, weights, ink;
+      varying vec2 plane;
       uniform sampler2D tile;
-      uniform float grain, size, density;
+      uniform float grain, size, density, frame, lens, audio;
       uniform vec3 layers;
+
+      // Correct elliptical footprints where the projected plane stretches.
+      // Use the area-preserving part of its Jacobian to keep the dots round.
+      float dotField(vec2 st, float bias){
+        vec4 field=texture2D(tile,st,bias);
+        vec2 dx=dFdx(st),dy=dFdy(st);
+        float area=max(1.e-10,abs(dx.x*dy.y-dx.y*dy.x));
+        vec2 delta=(field.gb-.5*field.r)*(1./.896)/max(field.r,.05);
+        vec2 normal=vec2(delta.y,-delta.x);
+        vec2 v=vec2(dot(dx,normal),dot(dy,normal));
+        float corr=dot(v,v)/area-dot(delta,delta);
+        float skew=(dot(dx,dx)+dot(dy,dy))/area;
+        float conf=(1.-smoothstep(2.7,5.8,skew))*smoothstep(.008,.10,field.r);
+        float dotValue=field.r*exp(clamp(-17.*corr,-2.5,1.55)*conf*0.900);
+        float engraved=smoothstep(.9,1.8,density*2.6/size);
+        return mix(dotValue,field.a,.085+.072*engraved);
+      }
       float points(vec3 p, vec3 w) {
         // Preserve bright centres while still filtering oblique surfaces.
-        float bias=mix(-1.05,-.78,smoothstep(1.6,2.6,size));
-        return w.x*texture2D(tile,p.yz,bias).r+
-               w.y*texture2D(tile,p.zx,bias).r+
-               w.z*texture2D(tile,p.xy,bias).r;
+        float bias=mix(-.64,-.696,smoothstep(1.6,2.6,size))-.145*smoothstep(1.2,2.25,2.6*density/size);
+        return w.x*dotField(p.yz,bias)+
+               w.y*dotField(p.zx,bias)+
+               w.z*dotField(p.xy,bias);
       }
       void main(){
-        vec3 w=weights*weights;
+
+        vec3 dx=dFdx(pos),dy=dFdy(pos);
+        vec3 face=abs(normalize(cross(dx,dy)));
+        vec3 base=mix(weights,face,0.340);
+        vec3 w=base*base;
         w*=w;w*=w;
-        w/=max(.0001,w.x+w.y+w.z);
+
+        vec3 squared=dx*dx+dy*dy;
+        vec3 lengths=squared.yzx+squared.zxy;
+        vec3 alignment=2.*abs(cross(dx,dy))/max(vec3(1.e-11),lengths);
+        // Near a silhouette, favour the least foreshortened projection.
+        // If all three collapse, sample the tangent view of the same tile
+        // instead of leaving a streak of the flat average colour.
+        vec2 gx=dFdx(plane),gy=dFdy(plane);
+        float pixel=dot(gx,gx)+dot(gy,gy);
+        vec3 stretch=lengths/max(1.e-12,pixel);
+        w=(w+.006)*smoothstep(vec3(.65),vec3(.925),alignment)*
+          (1.-smoothstep(vec3(1.12),vec3(2.1),stretch));
+        float total=w.x+w.y+w.z;
+        float edge=1.-smoothstep(.0005,.008,total);
+        w/=max(.00001,total);
         float contrast=inversesqrt(max(.56,dot(w,w)));
-        vec3 uv=pos+.0037*sin(29.*pos.yzx)+.0024*sin(44.*pos.zxy);
+        vec3 uv=pos+.0013*sin(29.*pos.yzx)+.0011*sin(44.*pos.zxy);
         vec3 p=uv*layers.x;
-        float mask=mix(points(p,w),points(p*2.,w),layers.y);
+
+        float mask=points(p,w);
+        if(layers.y>0.)mask=mix(mask,points(p*1.41421356,w),layers.y);
+        vec2 grazing=plane*layers.x;
+        gx*=layers.x;gy*=layers.x;
+        if(edge>0.){
+          float bias=mix(-.64,-.696,smoothstep(1.6,2.6,size))-.145*smoothstep(1.2,2.25,2.6*density/size);
+          float lod=10.+.5*log2(max(dot(gx,gx),dot(gy,gy)))+bias;
+          float grainEdge=textureLod(tile,grazing,lod).r;
+          if(layers.y>0.)grainEdge=mix(grainEdge,textureLod(tile,grazing*1.41421356,lod+.5).r,layers.y);
+          mask=mix(mask,grainEdge,edge);
+          contrast=mix(contrast,1.,edge);
+        }
         // Subtract the average coverage of the tile before adjusting
         // contrast so the underlying lighting follows the sculpt.
-        float dotMask=(mask-.251)*contrast*layers.z;
+        float dotMask=(mask-0.15893)*1.563*contrast*layers.z;
         // Independent patterns lose contrast where they overlap. Correct
         // the variance there, keeping the average brightness steady while
-        // turning through the first few degrees and at high pixel density.
+        // turning through the first degrees and at high pixel density.
         float wide=smoothstep(1.6,2.6,size);
         float overlap=cover*(1.-cover);
         // As zoom separates the source points the fine grains become
