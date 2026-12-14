@@ -88,9 +88,10 @@ export function createParticles(
     vertexShader: `
       attribute vec4 surface, pigment;
       varying vec3 shade;
-      varying float opacity, diameter, extent, soft;
+      varying float opacity, diameter, extent, soft, core;
       varying vec2 fleckOffset;
       ${coverageShader}
+      ${pigmentShader}
 
       void main(){
         vec4 eye=modelViewMatrix*vec4(position,1.);
@@ -100,7 +101,9 @@ export function createParticles(
         float value=dot(pigment.rgb,vec3(.2126,.7152,.0722));
         float keep=step(pigment.a,.85+max(0.,value-.45)*.18);
         opacity=keep*contribution(n,N,v,position).y;
+        opacity*=1.-.24*eyeWindow(position/.0002);
         gl_Position=projectionMatrix*eye;
+        if(opacity<.001){gl_Position.z=2.*gl_Position.w;gl_PointSize=1.;return;}
         // A fraction of a millimetre of depth bias lets the dot's edge
         // clear its own triangle while the frame still hides the eye.
         gl_Position.z-=.00055*gl_Position.w;
@@ -109,23 +112,27 @@ export function createParticles(
         // the point sprite without moving the 3D centre or its depth.
         float phase=round(surface.w*127.)+112.;
         vec2 jitter=vec2(mod(phase,15.),floor(phase/15.))-7.;
-        float aliasing=1.-smoothstep(.10,.24,abs(2.1*density-1.));
+        float aliasing=1.-smoothstep(1.08,1.66,2.1*density);
         fleckOffset=.05*jitter*density*aliasing;
-        diameter=size*(.85+pigment.a*.25);
+        // Integrate the wider footprint when a screen pixel spans
+        // multiple cells. Keep the individual centres fixed.
+        float overlap=pointOverlap();
+        diameter=size*(.85+pigment.a*.25)*(1.+.115*overlap);
         soft=widePoint();
         // When grains take over from the original samples, narrow each
         // fading dot instead of losing its bright centre. Keep the product
         // of its projected area and opacity constant during the transition.
-        float aperture=1.-.8*(1.-soft*.5)*(1.-opacity)*min(1.,density*2.6/size);
+        float aperture=1.-.8*(1.-soft*.18)*(1.-opacity)*min(1.,density*2.6/size);
+        core=(1.-opacity)*(1.-smoothstep(1.,1.23,2.6*density/size));
         diameter*=sqrt(aperture);
         opacity/=aperture;
-        extent=diameter*(1.+.16*soft)+2.*max(abs(fleckOffset.x),abs(fleckOffset.y));
+        extent=max(2.,diameter*(1.+.16*soft))+2.*max(abs(fleckOffset.x),abs(fleckOffset.y));
         gl_PointSize=extent;
         shade=pow(pigment.rgb,vec3(.9))*1.3;
       }`,
     fragmentShader: `
       varying vec3 shade;
-      varying float opacity, diameter, extent, soft;
+      varying float opacity, diameter, extent, soft, core;
       varying vec2 fleckOffset;
       void main() {
         if(opacity<.001)discard;
