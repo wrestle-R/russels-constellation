@@ -76,3 +76,50 @@ def round_profile(meshes, amount=1.0):
         vertices[:, 1] *= ratio
         vertices[:, 2] += delta * 0.0002
         recompute_normals(vertices, normals, faces)
+
+
+def trim(meshes, amount=1.0):
+    def peak(p, at, width):
+        return np.exp(-(((p - at) / width) ** 2))
+
+    def shades(key):
+        return meshes[key][2] ** (1.0 / 2.2)
+
+    def commit(key, color):
+        linear = meshes[key][2]
+        tone = (1.0 - amount) * (linear ** (1.0 / 2.2)) + amount * color
+        linear[:] = np.rint(65535 * np.clip(tone, 0, 1) ** 2.2) / 65535
+
+    rims = shades("Frames")
+    v = meshes["Frames"][0].reshape(2, 22, 162, 3)
+    top = smooth(v[:, :, :, 1], -0.008, 0.009)
+    rim = np.arange(22)[None, :, None]
+    lit = (0.5 + 0.5 * top) * peak(rim, 3.8, 0.87) + (0.40 + 0.28 * (1.0 - top)) * peak(rim, 7.7, 0.79)
+    cut = (1.0 - 0.58 * top) * peak(rim, 10.1, 1.4)
+    shaped = rims.reshape(v.shape)
+    shaped *= 1.0 - 0.34 * cut[:, :, :, None]
+    shaped += lit[:, :, :, None] * [0.261, 0.245, 0.228]
+    commit("Frames", rims)
+    shell = shades("Headphone shells")
+    for side in np.split(shell, 2):
+        rings = side[1:-1].reshape(-1, 164, 3)
+        v = np.linspace(0, 1, len(rings) + 2)[1:-1, None, None]
+        theta = (np.arange(164) * 2 * np.pi / 164)[None, :, None]
+        upper = 0.5 - 0.48 * np.cos(theta)
+        # Follow the seams with a narrow highlight on the side facing the softbox.
+        lit = 0.23 + 0.77 * upper
+        for seam, edge, radius in [(0.377, 0.406, 0.010), (0.749, 0.727, 0.0105), (0.191, 0.21, 0.009)]:
+            rings *= 1.0 - 0.62 * peak(v, seam, 0.012)
+            rings += np.array([0.31, 0.293, 0.278]) * peak(v, edge, radius) * lit
+        rings += 0.29 * peak(v, 0.793, 0.008) * (0.68 - 0.43 * upper)
+        rings += 0.12 * peak(v, 0.625, 0.035) * upper
+    commit("Headphone shells", shell)
+    band = shades("Headband")
+    lines = band[:-2].reshape(-1, 40, 3)
+    theta = np.arange(40)[None, :, None]
+    lines += 0.175 * peak(theta, 5.3, 1.27) + 0.11 * peak(theta, 34, 1.26)
+    arc = abs(np.linspace(-np.pi / 2, np.pi / 2, len(lines)))[:, None, None]
+    for groove in [0.93, 1.04, 1.15]:
+        lines *= 1.0 - 0.56 * peak(arc, groove, 0.009)
+        lines += 0.17 * peak(arc, groove - 0.013, 0.009)
+    commit("Headband", band)
