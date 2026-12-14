@@ -234,3 +234,45 @@ def groom_beard(meshes):
         * 0.0002
     ).reshape(-1, 16, 3)
     hairs[ids, 16:] = path[:, [0, -1]] * 0.0002
+
+
+def curl_flow(positions, curl_sections, curl_spans):
+    """Quantised strand direction and local gloss, in model coordinates."""
+    flow = np.zeros((len(positions), 4), dtype="f")
+    rng = np.random.default_rng(4152)
+    sections = iter(curl_sections)
+    for span, count, sides in curl_spans:
+        core = (
+            positions[span]
+            .reshape(-1, count * sides + 2, 3)[:, :-2]
+            .reshape(-1, count, sides, 3)
+        )
+        p = core.mean((0, 2))
+        tangent = unit(np.gradient(gaussian_filter1d(p, 1.35, axis=0), axis=0))
+        t = np.linspace(0, 1, count)
+        tint = rng.uniform(0.74, 1.14)
+        depth = smooth(p[:, 1], -0.04, 0.065)
+        shine = tint * (0.32 + 0.68 * depth) * sin(t * pi) ** 0.52
+        start = span.start
+        for i, strength in enumerate(
+            [0.44, 0.67, 0.63, 0.74, 0.78, 0.89, 0.84, 0.76, 0.96]
+        ):
+            n, w = next(sections)
+            end = start + n * w
+            center = positions[start:end].reshape(n, w, 3).mean(1)
+            strand = unit(np.gradient(gaussian_filter1d(center, 0.6, axis=0), axis=0))
+            blend = rng.uniform(0.15, 0.44) if i < 5 else rng.uniform(0.4, 0.8)
+            guide = unit(tangent * (1 - blend) + strand * blend)
+            weight = (
+                strength
+                * shine
+                * (
+                    0.9
+                    + 0.22 * cos(rng.uniform(6.0, 14.0) * t + rng.uniform(0, 2 * pi))
+                )
+            )
+            values = np.column_stack((guide, weight))
+            flow[start:end] = np.repeat(values, w, axis=0)
+            flow[end : end + 2] = values[[0, -1]]
+            start = end + 2
+    return np.rint(127 * np.clip(flow, -1, 1)).astype("i1")
