@@ -16,6 +16,53 @@ def unit(v):
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 
 
+def refine_profile(meshes, curl_sections):
+    """Shape the fitted profile before projecting the original front particles."""
+
+    def bell(t, at, width):
+        return exp(-(((t - at) / width) ** 2))
+
+    for key in ("Head", "Stubble"):
+        vertices = meshes[key][0]
+        x, y, z = vertices.T / 0.0002
+        t = -y
+        radius = abs(x - 8)
+        near = smooth(z, 285, 380) * (1 - smooth(radius, 54, 157))
+        # Separate the tip, the wings of the nose and upper lip.
+        bridge = bell(t, 153, 48) * smooth(z, 397, 478) * (1 - smooth(radius, 32, 75))
+        y += 5 * bridge
+        z += (
+            (2 * bell(t, 125, 21) - 2 * bell(t, 153, 15) + 7 * bell(t, 175, 14))
+            * smooth(z, 431, 481)
+            * (1 - smooth(radius, 30, 72))
+        )
+        ala = bell(t, 172, 20) * bell(radius, 65, 22) * smooth(z, 384, 425)
+        y -= 6 * ala
+        z += 10 * ala
+        z -= (8 * bell(t, 219, 30) + 1 * bell(t, 199, 24)) * near
+        # Round the lips with a narrower crease and a depression below the lower lip.
+        lip = t - 288.2 + 23 * ((x - 8) / 144) ** 2
+        z += (
+            3.2 * bell(lip, -20, 14)
+            - 1.45 * bell(lip, 0, 6)
+            + 1.7 * bell(lip, 17, 14)
+            - 5 * bell(lip, 49, 25)
+        ) * near
+        # Roll a fuller chin into the underside of the jaw and move stubble with it.
+        chin = smooth(z, 154, 326) * (1 - smooth(radius, 39, 182))
+        z += (11 * bell(t, 412, 51) + 3 * bell(t, 461, 49)) * chin
+        y += 6 * bell(t, 479, 53) * chin
+        z -= (
+            (16 * bell(t, 278, 128) + 8 * bell(t, 429, 95))
+            * smooth(z, 185, 360)
+            * (1 - smooth(radius, 92, 208))
+        )
+        x += (x - 8) * 0.048 * bell(t, 419, 66) * smooth(z, 179, 305)
+        vertices[:] = np.stack((x, y, z), axis=1) * 0.0002
+    groom_beard(meshes)
+    separate_strands(meshes, curl_sections)
+
+
 def round_neck(vertices, sides):
     """Roll the throat into the underside before fitting the front silhouette."""
     rings = vertices[1:-1].reshape(-1, sides, 3)[-105:]
