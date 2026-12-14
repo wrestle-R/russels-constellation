@@ -561,3 +561,67 @@ def neck(m, strength=1.0):
     ring[:] = v * 0.0002
     p[-1, 1] -= strength * 0.0002 * 21.4
     p[-1, 2] -= strength * 0.0002 * 3.0
+
+
+def sweep(m, fill, strength=0.84):
+    # Match the swept-back corner of the frame, both lens edges and the hinges.
+    for key in ["Amber lenses", "Frames", "Bridge", "Hinges", "Temples"]:
+        p, _, _, _ = m[key]
+        x, y, z = p.T / 0.0002
+        radius = abs(x - 4.0)
+        wing = 45.0 * smooth(radius, 197.0, 320.0)
+        if key in ["Hinges", "Temples"]:
+            wing *= smooth(z, -108.0, 356.0)
+        if key == "Bridge":
+            angles = 2.0 * pi * np.arange(30)[None, :] / 30.0
+            saddle = 1.0 - smooth(abs(x[:-2].reshape(45, 30) - 5.0), 26.0, 48.0)
+            # Round the acetate seat over the nose.
+            wing[:-2] += (13.0 * np.maximum(0, -cos(angles)) ** 1.6 * saddle).ravel()
+        if key == "Frames":
+            # Broaden the return behind the rim while keeping a rolled edge.
+            rim = p.reshape(2, 22, 162, 3)
+            z0 = rim[:, :, :, 2].mean(1, keepdims=True) / 0.0002
+            back = smooth(z0 - rim[:, :, :, 2] / 0.0002, -5.0, 14.0)
+            edge = smooth(radius, 154.0, 303.0) * smooth(y, -46.0, 48.0)
+            wing += back.ravel() * (4.0 + 18.0 * edge)
+        change = -strength * wing
+        p[:, :2] *= 1.0 - change[:, None] / (13500 - z[:, None])
+        p[:, 2] += change * 0.0002
+    p, _n, c, _f = m["Temples"]
+    sh = varnish(m, fill, "Temples")
+    for sign, part, colors, light in zip((-1, 1), np.split(p, 2), np.split(c, 2), np.split(sh, 2)):
+        arm = part[:-2].reshape(-1, 28, 3)
+        t = np.linspace(0, 1, len(arm))
+        q = arm / 0.0002
+        path = q.mean(1)
+        z = path[:, 2]
+        x = sign * (315.0 - 1.5 * sin(pi * t) + 7.0 * smooth(t, 0.56, 0.75))
+        x += 2.0 * smooth(z, -80.0, 250.0)
+        y = (51.0 + 2 * sign) + 3.0 * sin(pi * t) - 4.0 * t + sign * 6.0 * smooth(t, 0.46, 0.78) * (-1.0)
+        blend = smooth(t, 0.0, 0.17) * smooth(t, 1.0, 0.71)
+        center = path.copy()
+        center[:, 0] += blend * (x - path[:, 0]) * 0.73
+        center[:, 1] += blend * (y - path[:, 1]) * 0.86
+        # Turn the tips inward and down into the cushion.
+        tip = smooth(t, 0.68, 0.96)
+        center[:, 0] -= sign * 10.0 * tip
+        center[:, 1] -= 8.0 * tip
+        center = smooth_curve(center, 1.65, axis=0, mode="nearest")
+        # Form the slender straight run into the ear cushion.
+        a = np.arange(28) * 2 * pi / 28.0
+        section = q - path[:, None]
+        section *= np.array([1.10, 1.02, 1.0]) * (1 - .24 * tip[:, None, None])
+        smoothsection = smooth_curve(section, 2.7, axis=0)
+        arm[:] = (center[:, None] + smoothsection) * 0.0002
+        part[-2:] = arm[[0, -1]].mean(1)
+        tone = colors[:-2].reshape(-1, 28, 3) ** (1 / 2.2)
+        old = smooth_curve(tone, 4.0, axis=0)
+        accent = 0.135 * bell(a, 5.2, 0.34) + 0.07 * bell(a, 4.13, 0.32)
+        seam = 0.3 * bell(t, 0.127, 0.012) + 0.48 * bell(t, 0.17, 0.014)
+        trim = 0.062 * bell(t, 0.148, 0.015)
+        base = (0.218 + 0.045 * cos(a) - 0.075 * sin(a) + accent)[None, :] * (1.0 - seam[:, None]) + trim[
+            :, None
+        ]
+        tone = np.clip(0.24 * old + 0.76 * base[..., None] * [1.0, 0.925, 0.874], 0, 1) ** 2.2
+        colors[:-2] = tone.reshape(-1, 3)
+        light[:] = np.rint(0.39 * light)
