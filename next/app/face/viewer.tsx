@@ -20,6 +20,21 @@ import styles from "./viewer.module.css";
 const modelUrl =
   process.env.NODE_ENV === "development" ? "/face/model" : publishedModel;
 
+// The original portrait distributes its stars around an elliptical ring.
+const stars = Array.from({ length: 120 }, (_, i) => {
+  const angle = i * 2.399963;
+  const radius = 56 + ((i % 13) / 13) * 22;
+  return (
+    <circle
+      key={i}
+      cx={(50 + Math.cos(angle) * radius).toFixed(4)}
+      cy={(50 + Math.sin(angle) * radius * 0.85).toFixed(4)}
+      r={0.06 + (i % 5) * 0.008}
+      opacity={0.14 + (i % 7) * 0.035}
+    />
+  );
+});
+
 export default function Viewer() {
   if (modelUrl === publishedModel)
     preload(modelUrl, { as: "fetch", crossOrigin: "anonymous" });
@@ -132,6 +147,9 @@ export default function Viewer() {
         </div>
       </header>
       <main className={`universe ${styles.viewport}`} aria-label="3D portrait">
+        <svg className={styles.sky} viewBox="0 0 100 100" aria-hidden="true">
+          {stars}
+        </svg>
         <div className={styles.stage} data-portrait-frame="">
           <canvas
             ref={canvas}
