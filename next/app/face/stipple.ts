@@ -517,6 +517,48 @@ export function stipple(
           float shadow=throatLine*smoothstep(-95.,113.,p.z)*(1.-smoothstep(255.,338.,p.z));
           ink*=1.-.147*shadow;
         #endif
+        #ifdef EYES
+          // The eye is viewed through the smoked lens. Preserve the dark
+          // pupil while reflecting more of the key from the iris and sclera.
+          ink=max(vec3(.02),1.13*ink-.024);
+        #endif
+        #ifdef BAND
+          // A narrow recessed seam where the swivel enters the headband.
+          float joint=exp(-pow(abs(position.y-.0355)/.00086,2.));
+          float slider=smoothstep(.073,.086,abs(position.x))*(1.-smoothstep(.038,.056,position.y));
+          vec3 graphite=vec3(.184,.181,.179)*(.78+.34*diffuse+.21*rim);
+          ink=mix(ink,graphite,.51*slider);
+          ink*=1.-.19*joint*slider;
+        #endif
+        ink*=1.-.091*audio-.184*frame;
+        ink*=mix(vec3(1.),vec3(1.01,.997,.954),skin);
+
+        // Keep chroma tied to the material while the lights change its value.
+        vec3 tint=vec3(1.);
+        float weight=0.;
+        #ifdef SCALP
+          vec3 skinPoint=position/.0002;
+          float facial=smoothstep(112.,284.,skinPoint.z);
+          float forehead=facial*smoothstep(64.,145.,skinPoint.y)*(1.-smoothstep(228.,320.,skinPoint.y));
+          float cheekPlane=facial*smoothstep(48.,112.,abs(skinPoint.x))*
+            smoothstep(45.,104.,-skinPoint.y)*(1.-smoothstep(195.,285.,-skinPoint.y));
+          float lowAngle=smoothstep(.02,.4,-normalMatrix[1].z);
+          ink*=1.-.026*forehead-.145*cheekPlane*lowAngle;
+          tint=tintAt(skinPoint);
+          weight=.69*mix(.65,1.,smoothstep(.08,.22,ink.r));
+        #endif
+        #ifdef STRAND_LIGHTING
+          tint=vec3(1.,.898,.802);
+          weight=0.71;
+        #endif
+        if(audio>0. || frame>0. || lens>0.){
+          tint=mix(vec3(.99,1.,1.01),vec3(1.,.841,.742),frame);
+          tint=mix(tint,vec3(1.,.518,.235),lens);
+          ink*=1.-.215*lens;
+          weight=mix(.62,0.8,lens);
+        }
+        ink=tintLight(ink,tint,weight);
+        ink*=mix(vec3(1.),vec3(.96,.85,.76),frame);
         gl_Position=projectionMatrix*eye;
       }`,
     fragmentShader: `
