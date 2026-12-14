@@ -625,3 +625,39 @@ def sweep(m, fill, strength=0.84):
         tone = np.clip(0.24 * old + 0.76 * base[..., None] * [1.0, 0.925, 0.874], 0, 1) ** 2.2
         colors[:-2] = tone.reshape(-1, 3)
         light[:] = np.rint(0.39 * light)
+
+
+def quantize(meshes):
+    """Use the same colour precision as the glTF lighting calibration."""
+    for _, _, c, _ in meshes.values():
+        c[:] = np.rint(np.clip(c, 0, 1) * 65535) / 65535
+
+
+def finish_geometry(meshes, fill, curl_spans):
+    visibility = sunlight(meshes)
+    round_profile(meshes, 0.85)
+    contact_shadows(meshes, fill, visibility, 0.73)
+    band(meshes, fill)
+    cups(meshes, fill)
+    yokes(meshes, fill)
+    correct(meshes, ["Headband", "Yokes", "Headphone shells", "Ear cushions"])
+    locks(meshes, fill, curl_spans, 1.46, 1.04)
+    # Compress the locks beneath the padded arch along its local radius.
+    # Ease out at the front and back so the tips still lift off the scalp.
+    arch = meshes["Headband"][0][:-2].reshape(-1, 40, 3) / 0.0002
+    path = arch.mean(1)
+    locks_xyz = meshes["Curls"][0]
+    pts = locks_xyz / 0.0002
+    distance, idx = cKDTree(path[:, :2]).query(pts[:, :2])
+    outward = unit((path - [0, 92, 0]) * [1.0, .84, 0.0])
+    depth = np.sum((pts - path[idx]) * outward[idx], axis=1)
+    band_mask = smooth(abs(pts[:, 2] - path[idx, 2]), 103., 62.) * smooth(distance, 98., 48.)
+    band_mask *= smooth(abs(pts[:, 0]), 175., 278.)
+    inset = np.logaddexp(0., (depth + 36.) / 5.) * 5. * band_mask
+    locks_xyz[:] = (pts - outward[idx] * inset[:, None]) * 0.0002
+    correct(meshes, ["Curls"])
+    neck(meshes)
+    correct(meshes, ["Head"])
+    sweep(meshes, fill)
+    correct(meshes, ["Amber lenses", "Frames", "Bridge", "Hinges", "Temples"])
+    quantize(meshes)
