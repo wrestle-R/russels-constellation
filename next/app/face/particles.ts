@@ -2,6 +2,36 @@ import * as THREE from "three";
 
 export const portraitDistance = 2.7;
 
+// Both the frontal point samples and the grains on the rigid surface use
+// the same diffuse colour at a given position. Keep luminance independent
+// so a moving light changes relief without bleaching the pigment.
+export const pigmentShader = `
+      // Local lens window over the eye openings, clear of the frame.
+      float eyeWindow(vec3 p) {
+        vec2 d=vec2(abs(p.x-7.)-137.,p.y+35.)/vec2(86.,44.);
+        return (1.-smoothstep(.54,1.,length(d)))*smoothstep(256.,328.,p.z);
+      }
+      vec3 tintAt(vec3 p) {
+        float neck=smoothstep(334.,485.,-p.y);
+        float nose=smoothstep(344.,448.,p.z)*(1.-smoothstep(162.,246.,-p.y));
+        float brow=smoothstep(46.,132.,p.y)*smoothstep(122.,301.,p.z);
+        float hair=max(smoothstep(243.,382.,p.y),
+          smoothstep(-186.,13.,p.y)*(1.-smoothstep(-263.,143.,p.z)));
+        float mouth=smoothstep(210.,313.,-p.y)*(1.-neck);
+        vec3 tint=mix(vec3(1.,.691,.476),vec3(1.,.722,.525),max(brow,nose));
+        tint=mix(tint,vec3(1.,.702,.62),mouth);
+        tint=mix(tint,vec3(1.,.694,.49),neck);
+        return mix(tint,vec3(1.,.925,.872),hair);
+      }
+      vec3 tintLight(vec3 c,vec3 tint,float strength) {
+        const vec3 luma=vec3(.299,.587,.114);
+        return mix(c,tint*dot(c,luma)/dot(tint,luma),strength);
+      }
+      float pointOverlap(){
+        return clamp(size/(2.6*density)-1.,0.,1.);
+      }
+`;
+
 // Solid and points share one projected area estimate. Where a set of
 // samples is compressed or stretched, integrate part of its energy into
 // the finer, surface-locked grains. The result is (coverage, opacity).
@@ -15,11 +45,11 @@ export const coverageShader = `
         float b=max(.003,dot(N,V));
         float ratio=b/a;
         float aspect=min(ratio,1./ratio);
-        float quality=smoothstep(.60,.965,aspect);
+        float quality=smoothstep(.465,.894,aspect);
         // A tilted grid is anisotropic even if its area stays the same.
         vec3 backRay=V*normalMatrix;
         float stretch=length((backRay-ray)/max(.25,a));
-        quality*=1.-.86*smoothstep(.032,.51,stretch);
+        quality*=1.-.92*smoothstep(.12,.85,stretch);
         // Integrate sub-pixel samples into the finer grains.
         quality*=1.-.04*widePoint();
         quality*=mix(1.,.62,smoothstep(1.76,3.1,density*2.6/max(1.,size/1.60)));
