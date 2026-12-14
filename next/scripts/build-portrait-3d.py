@@ -1389,14 +1389,34 @@ parser.add_argument(
 parser.add_argument(
     "--relight", action="store_true", help="Recalibrate lighting from renders of the final rigid surface"
 )
+parser.add_argument(
+    "--finish-frames", type=Path, help="Fit one final lighting correction from aligned high-DPI captures"
+)
 args = parser.parse_args()
 meshes = prepare()
 fill = register(meshes, export, args.refit, finish_contours, fair_surfaces, soften_bust)
 ease_nape(meshes)
 restore_edges(meshes)
 align_front(meshes)
+refine_profile(meshes, curl_sections)
+round_neck(meshes["Head"][0], head.shape[1])
 with Image.open(DATA / "portrait-reference.png") as cutout:
-    surface = surface_samples(meshes, np.asarray(cutout.convert("RGBA")), curl_sections)
+    source_rgba = np.asarray(cutout.convert("RGBA"))
+surface = surface_samples(meshes, source_rgba, curl_sections)
 fill = relight_surface(meshes, fill, surface, export, args.refit or args.relight)
 finish_materials(meshes)
+finish_strands(meshes, fill, curl_sections)
+# Correct residual light after grooming and adding directional highlights.
+recalibrate = args.refit or args.relight
+fill = relight_surface(meshes, fill, surface, export, recalibrate, stage="detail")
+quantize(meshes)
+refine_muzzle(meshes)
+trim(meshes, 1.26)
+if recalibrate:
+    surface = surface_samples(meshes, source_rgba, curl_sections, fit=False)
+fill = relight_surface(meshes, fill, surface, export, recalibrate, stage="trim")
+finish_geometry(meshes, fill, curl_spans)
+# Retrace every point on the finished mesh without flattening the new profiles.
+surface = surface_samples(meshes, source_rgba, curl_sections, fit=False)
+fill = relight_surface(meshes, fill, surface, export, recalibrate, stage="finish", captures=args.finish_frames)
 export(meshes, DATA / "portrait.glb", fill, surface)
