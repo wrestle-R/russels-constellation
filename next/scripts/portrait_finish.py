@@ -321,3 +321,64 @@ def band(m, fill, strength=1.0):
         .reshape(-1, 8)
     )
     var[-2:] = 0
+
+
+def cups(m, fill, strength=0.82):
+    # Recover the circular lathed construction while retaining the fit and tilt.
+    phi = 2 * pi * np.arange(164) / 164
+    t = np.linspace(0, 1, 139)[1:-1]
+    for key in ("Ear cushions", "Headphone shells"):
+        p, _n, c, _f = m[key]
+        for side, color, sh, sign in zip(
+            np.split(p, 2), np.split(c, 2), np.split(varnish(m, fill, key), 2), (-1, 1)
+        ):
+            ring = side[1:-1].reshape(-1, 164, 3)
+            profile = ring / 0.0002
+            axis = profile.mean(1)
+            # Orthogonal harmonics for each ring of the driver.
+            cs = np.stack([cos(phi), sin(phi)], 1)
+            basis = 2.0 * np.einsum("rsj,sk->rkj", profile, cs) / 164
+            basis = smooth_curve(basis, 0.86, axis=0)
+            if key == "Headphone shells":
+                # Small convex centre instead of the inward dent from the fitted rear view.
+                raise_x = 2 + 14.0 * smooth(t, 0.72, 1.0)
+                top = (1.0 + 0.075 * bell(t, 0.56, 0.38) + 0.012 * bell(t, 0.34, 0.2))[:, None, None]
+                axis[:, 0] += sign * raise_x
+                axis[:, 1] += bell(t, 0.5, 0.6) * 1.4
+                basis *= top
+                axis[:, 2] -= 5.0 * smooth(t, 0.42, 1)
+            else:
+                basis *= 1.026
+            shape = axis[:, None] + np.einsum("rkj,sk->rsj", basis, cs)
+            profile += (shape - profile) * strength
+            ring[:] = profile * 0.0002
+            # Keep the poles on the revolution axis.
+            if key == "Headphone shells":
+                side[-1, 0] += sign * 0.0002 * 16 * strength
+                side[-1, 2] -= 0.0002 * 5 * strength
+            raw = color[1:-1].reshape(-1, 164, 3) ** (1 / 2.2)
+            tone = raw.mean(1)
+            line = smooth_curve(raw, 4, axis=1, mode="wrap")
+            bend = np.maximum(0, -cos(phi))
+            if key == "Headphone shells":
+                lobe = 0.61 + 0.39 * bend[None, :]
+                trim = (
+                    0.18 * bell(t, 0.406, 0.0095) + 0.09 * bell(t, 0.725, 0.010) + 0.10 * bell(t, 0.21, 0.009)
+                )
+                light = (0.052 * bell(t, 0.57, 0.17))[:, None] * bend[None, :]
+                line = 0.54 * line + 0.46 * tone[:, None]
+                line += ((trim[:, None] * lobe + light)[..., None]) * [1.0, 0.965, 0.942]
+                line *= 1.0 - (0.37 * bell(t, 0.378, 0.012) + 0.51 * bell(t, 0.749, 0.010))[:, None, None]
+                mix = 0.16
+            else:
+                line = 0.67 * line + 0.33 * tone[:, None]
+                line += 0.037 * bell(t, 0.454, 0.145)[:, None, None] * bend[None, :, None]
+                mix = 0.29
+            color[1:-1] = (np.clip(mix * raw + (1 - mix) * line, 0, 1) ** 2.2).reshape(-1, 3)
+            sh[1:-1] = (
+                np.rint(
+                    0.60 * smooth_curve(sh[1:-1].reshape(-1, 164, 8).astype("f"), 5.6, axis=1, mode="wrap")
+                )
+                .astype("i1")
+                .reshape(-1, 8)
+            )
