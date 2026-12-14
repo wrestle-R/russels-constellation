@@ -76,7 +76,10 @@ export default function Viewer() {
         }
       }
     }
-    load();
+    // Let a discarded Strict Mode mount clean up before requesting the GLB.
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) void load();
+    });
     return () => {
       controller.abort();
       scene.current?.dispose();
