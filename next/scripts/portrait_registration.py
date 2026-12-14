@@ -437,38 +437,51 @@ def illuminate(meshes, frames, cameras, crop_scale, y_offset=0):
     ).astype("i1")
 
 
-def relight_surface(meshes, fill, surface, render, refit):
+def relight_surface(meshes, fill, surface, render, refit, *, stage="base", captures=None):
     """Calibrate the final solid at display resolution with the original dots present."""
-    cache = CACHE.with_name("portrait-lighting.npz")
+    filename, rounds = {
+        "base": ("portrait-lighting.npz", 6),
+        "detail": ("portrait-detail-lighting.npz", 9),
+        "trim": ("portrait-trim-lighting.npz", 2),
+        "finish": ("portrait-finish-lighting.npz", 6),
+    }[stage]
+    cache = CACHE.with_name(filename)
     if not refit:
-        if not cache.exists():
+        if not cache.exists() and captures is None:
             return fill
         with np.load(cache, allow_pickle=False) as saved:
             for key in saved.files:
                 if key.startswith("tint"):
                     tint_surface(meshes, saved[key])
-            return saved["fill"]
+            fill = saved["fill"]
+            if captures is None:
+                return fill
+            corrections = {key: saved[key] for key in saved.files if key.startswith("tint")}
+    else:
+        corrections = {}
 
     cameras = json.loads((ROOT / "app/face/orbit.json").read_text())
-    corrections = {}
     with tempfile.TemporaryDirectory() as temp:
-        frames = Path(temp)
-        model = frames / "portrait.glb"
-        for step in range(6):
-            print(f"Refining particle lighting {step + 1}/6", flush=True)
-            render(meshes, model, fill, surface)
-            subprocess.run(
-                ["node", str(ROOT / "scripts/capture-portrait-fit.cjs"), model, frames, "--high-dpi"],
-                cwd=ROOT,
-                check=True,
-            )
+        frames = captures or Path(temp)
+        model = Path(temp) / "portrait.glb"
+        if captures:
+            rounds = 1
+        for step in range(rounds):
+            print(f"Refining particle lighting {step + 1}/{rounds}", flush=True)
+            if captures is None:
+                render(meshes, model, fill, surface)
+                subprocess.run(
+                    ["node", str(ROOT / "scripts/capture-portrait-fit.cjs"), model, frames, "--high-dpi"],
+                    cwd=ROOT,
+                    check=True,
+                )
             # The renderer centres the glasses above the midpoint of the stage.
             bounds = json.loads((frames / "bounds.json").read_text())
             height, side = bounds["canvasHeight"], bounds["crop"]
             changes, light = illuminate(
                 meshes, frames, cameras, (height - 2) / side, round(height * 10 / 512) * 512 / side
             )
-            corrections[f"tint{step}"] = changes
+            corrections[f"tint{len(corrections)}"] = changes
             tint_surface(meshes, changes)
             combined = fill.astype("f") + 0.89 * light
             combined /= np.maximum(1, np.linalg.norm(combined, axis=1, keepdims=True) / 120)
