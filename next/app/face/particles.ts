@@ -129,6 +129,50 @@ export function createParticles(
         extent=max(2.,diameter*(1.+.16*soft))+2.*max(abs(fleckOffset.x),abs(fleckOffset.y));
         gl_PointSize=extent;
         shade=pow(pigment.rgb,vec3(.9))*1.3;
+        // Preserve the original highlight tint before display clipping.
+        float hot=smoothstep(.86,1.26,shade.r)*smoothstep(.065,.22,shade.r-shade.b);
+        shade.gb*=1.-hot*vec2(.079,.048);
+        // Keep the colour of the original dots when their cores saturate.
+        // The scalp and headphones can retain neutral highlights. Skin and
+        // the smoked glass need a warmer shoulder in the same lighting.
+        float skin=smoothstep(.014,.055,position.z)*(1.-smoothstep(.054,.080,position.y));
+        // Bound the frontal projection by the frame and earcup silhouettes.
+        // Keep the frame, amber coating and the dark pupils independent.
+        vec3 q=position/.0002;
+        float farSide=smoothstep(302.,359.,abs(q.x));
+        float glass=smoothstep(244.,323.,q.z)*(1.-smoothstep(79.,117.,abs(q.y)))*
+          smoothstep(23.,68.,abs(q.x))*(1.-farSide);
+        float hair=smoothstep(235.,378.,q.y);
+        float isFace=max(skin,smoothstep(299.,474.,-q.y))*(1.-farSide);
+        vec3 tint=mix(tintAt(q),vec3(1.,.914,.847),hair);
+        tint=mix(tint,vec3(1.,.643,.426),glass);
+        float dye=mix(.61*isFace,.33,glass);
+        shade=tintLight(shade,tint,max(dye,.28*hair));
+        float small=smoothstep(1.35,1.76,size)*(1.-smoothstep(1.9,2.5,size));
+        float subpixel=1.-smoothstep(.84,1.22,size);
+        float crown=smoothstep(.047,.085,position.y);
+        // Restore the energy lost to sprite filtering at small sizes.
+        // The two terms meet continuously as the grains separate.
+        float crowding=overlap*(1.-subpixel);
+        shade*=1.+.029*small+.253*crowding+.355*subpixel-.060*crown;
+        shade*=1.+isFace*(1.-glass)*(.022*(1.-soft)+.009)*(1.-overlap);
+        shade*=1.-.072*farSide*(1.-crown);
+        shade/=max(1.,max(shade.r,max(shade.g,shade.b))/1.16);
+        float glint=smoothstep(.54,.90,shade.g)*skin;
+        // A little extra coverage for the bright centres at high DPI
+        // avoids turning the highlights into isolated single pixels.
+        opacity*=1.+.048*soft;
+        vec3 peak=vec3(1.,.832,.65);
+        shade=mix(shade,min(shade,peak),glint);
+        // Compress the high end as a unit so clipping doesn't wash out the tint.
+        float shoulder=max(0.,shade.r-.67);
+        shade*=1.-(.43*isFace+.41*farSide)*(shoulder*shoulder)/(shade.r+.001);
+        float bronze=isFace*smoothstep(.12,.36,shade.r)*(1.-smoothstep(.44,.72,shade.r));
+        shade*=1.+bronze*vec3(.061,.032,-.012);
+        // At low magnification the boundary ring of the cut projects into
+        // fewer pixels than the side of the neck. Integrate its overlap.
+        float edge=smoothstep(.092,.119,-position.y-.34*position.z);
+        opacity*=1.-.36*edge*max(overlap,subpixel);
       }`,
     fragmentShader: `
       varying vec3 shade;
