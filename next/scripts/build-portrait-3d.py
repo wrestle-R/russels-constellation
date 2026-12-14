@@ -536,20 +536,31 @@ def eye(sign):
     y = (upper + lower) / 2 + sin(2 * pi * u) * (lower - upper) / 2
     front = smooth(cos(2 * pi * u), -0.42, 0.19)
     z = socket_depth(x, y) + front * cornea(t, y) - (1 - front) * 18 * (1 - t * t)
-    radius = np.hypot(abs(x) - 133, y - 619 - 1.6 * sign)
+    # Centre both irises on the lid openings. Keep a single light source
+    # in world space, with the same catchlight offset in both eyes.
+    iris_x = sign * 136
+    iris_y = 620 + 1.6 * sign
+    dx, dy = x - iris_x, y - iris_y
+    radius = np.hypot(dx, dy)
+    # Around each iris, use the same forward-facing corneal curvature.
+    # Fade back to the individual socket before reaching either eyelid.
+    apex = socket_depth(iris_x, iris_y) + 14
+    dome = apex - radius**2 / 165
+    margin = smooth(np.minimum(y - upper, lower - y), 0, 10)
+    z += (dome - z) * front * margin * smooth(radius, 43, 18)
     # Limbal ring and radial iris fibers, darkened by the upper lid.
     c = rgb(
-        [207, 180, 165],
+        [169, 138, 113],
         0.81 - 0.42 * t**2 - 0.34 * exp(-(((y - upper) / 11) ** 2)) - 0.11 * exp(-(((y - lower) / 5) ** 2)),
     )
-    theta = np.arctan2(y - 620, abs(x) - 134)
+    theta = np.arctan2(dy, dx * sign)
     iris = rgb(
         [89, 49, 26],
         0.77 + 0.17 * noise(x, y, z, 2) + 0.09 * cos(theta * 31) - 0.51 * smooth(radius, 16, 22),
     )
     c = mix(c, iris, smooth(radius, 25, 21))
     c = mix(c, [16, 10, 8], smooth(radius, 12, 9))
-    c = mix(c, [231, 220, 204], exp(-(((x - sign * 132 + 7) / 3.0) ** 2) - ((y - 614) / 3.3) ** 2))
+    c = mix(c, [174, 148, 108], exp(-(((dx - 6) / 3.0) ** 2) - ((dy + 6) / 3.0) ** 2))
     c = mix(c, [116, 67, 51], smooth(abs(t), 0.68, 1))
     solid("Eyes", xyz(x, y, z), c)
     a, v = grid(40, 82)
