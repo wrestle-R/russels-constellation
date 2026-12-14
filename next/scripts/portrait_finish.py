@@ -229,3 +229,95 @@ def contact_shadows(m, fill, ao, strength=0.72):
         }.get(name, 0.87) * strength
         mix = c ** (1 / 2.2) - orig[name] ** (1 / 2.2)
         c[:] = np.rint(np.clip(orig[name] ** (1 / 2.2) + f * mix, 0, 1) ** 2.2 * 65535) / 65535
+
+
+def bell(x, mu, r):
+    return np.exp(-(((x - mu) / r) ** 2))
+
+
+def power(x, p=0.525):
+    return np.sign(x) * np.abs(x) ** p
+
+
+def varnish(m, fill, key):
+    before = 0
+    for name, (pos, n, c, f) in m.items():
+        if key == name:
+            return fill[before : before + len(pos)]
+        before += len(pos)
+
+
+def band(m, fill, strength=1.0):
+    p, _n, c, _f = m["Headband"]
+    q = p[:-2].reshape(-1, 40, 3) / 0.0002
+    path = q.mean(1)
+    # Remove camera-dependent distortions from the fitted headband.
+    a = np.linspace(-pi / 2, pi / 2, len(q))
+    u = np.arange(40) * pi / 20
+    arc = abs(a)
+    # A smoothly flattened arch joins the sloped yokes.
+    x = 5 + 421 * sin(a) - 11 * sin(2 * a) + 5 * cos(a * 2)
+    y = 92 + 512 * cos(a) - 7 * sin(2 * a)
+    z = -97 + 63 * cos(a) ** 2 - 5 * sin(2 * a)
+    # Follow the average fit around the inset crown.
+    regular = np.stack([x, y, z], 1)
+    model = smooth_curve(path - regular, 19.0, axis=0, mode="nearest")
+    centre = regular + model * [0.86, 0.71, 0.19]
+    centre[:, 1] += 6
+    # Match the perspective of the attachment points on the temples, and
+    # taper the wider forks into a single continuous padded arch.
+    centre[:, 0] += 8.0 * sin(a) * smooth(arc, 0.75, 1.34) - 3.5 * bell(a, 1.27, 0.32)
+    centre[:, 0] += 4.2 * bell(a, -0.73, 0.26)
+    centre[:, 2] -= 2
+    # Finish the slider inside the cuff. Keep the end of the padded
+    # arch clear of the fork instead of crossing through both surfaces.
+    seat = smooth(arc, 1.37, pi / 2)
+    centre[:, 1] += seat * (118 + 10 * np.sign(a) - np.where(a < 0, centre[0, 1], centre[-1, 1]))
+    centre[:, 0] += 1.2 * np.sign(a) * bell(arc, .77, .27)
+    centre[:, 0] += seat * (np.where(a < 0, -418., 448.) - centre[:, 0])
+    centre[:, 2] += seat * (-90 - centre[:, 2])
+    tangent = unit(np.gradient(centre, axis=0))
+    out = unit(np.cross([0, 0, 1], tangent))
+    fwd = unit(np.cross(tangent, out))
+    # Flat padded inner face, polished outer edge, and adjustment grooves.
+    grooves = sum(bell(arc, w, 0.0095) for w in [0.93, 1.04, 1.15])
+    lip = sum(bell(arc, w - 0.014, 0.0085) for w in [0.93, 1.04, 1.15])
+    slider = smooth(arc, 1.19, 1.235)
+    cushion = 1.0 - smooth(arc, 0.64, 0.86)
+    radial = 27.5 + 3.2 * cushion - 3.0 * slider - 2.1 * grooves + 1.1 * lip
+    forward = 60.0 + 4.3 * cushion - 3.6 * slider - 0.63 * grooves
+    radial += (
+        (12.4 + 3.9 * sin(a)) * smooth(arc, 0.83, 1.405)
+        + 4.9 * bell(a, -0.78, 0.22)
+        + 2 * bell(a, 0.95, 0.29)
+    )
+    radial = radial * (1 - seat) + np.where(a < 0, 38., 29.) * seat
+    forward = forward * (1 - seat) + 47 * seat
+    radius = radial[:, None] * power(cos(u)) - 0.84 * bell(abs(sin(u))[None, :], 0.884, 0.065)
+    section = (
+        centre[:, None]
+        + out[:, None] * radius[:, :, None]
+        + fwd[:, None] * (forward[:, None] * power(sin(u)))[..., None]
+    )
+    # Anchor both ends at the clips.
+    section += out[:, None] * (0.7 * bell(arc, 0.72, 0.19))[:, None, None]
+    q += (section - q) * strength
+    p[:-2] = q.reshape(-1, 3) * 0.0002
+    p[-2:] = q[[0, -1]].mean(1) * 0.0002
+    band = c[:-2].reshape(-1, 40, 3)
+    colors = band ** (1 / 2.2)
+    tone = 0.218 + 0.062 * power(cos(u)) + 0.036 * cushion[:, None] - 0.036 * slider[:, None]
+    tone += 0.062 * bell(abs(sin(u)), 0.828, 0.052) - 0.13 * bell(abs(sin(u)), 0.927, 0.034)
+    tone += 0.13 * lip[:, None] - 0.184 * grooves[:, None]
+    tone -= 0.12 * bell(arc, 1.22, 0.012)[:, None] + 0.07 * bell(arc, 0.79, 0.009)[:, None]
+    tone += 0.05 * bell(arc, 1.201, 0.011)[:, None] + 0.089 * bell(arc, 0.764, 0.013)[:, None]
+    tint = tone[..., None] * [1.0, 0.986, 1.02]
+    band[:] = np.clip(0.13 * smooth_curve(colors, 6, axis=0) + 0.87 * tint, 0.024, 0.95) ** 2.2
+    c[-2:] = band[[0, -1]].mean(1)
+    var = varnish(m, fill, "Headband")
+    var[:-2] = (
+        np.rint(0.2 * smooth_curve(var[:-2].reshape(-1, 40, 8).astype("f"), 10, axis=0))
+        .astype("i1")
+        .reshape(-1, 8)
+    )
+    var[-2:] = 0
