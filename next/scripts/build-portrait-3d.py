@@ -19,6 +19,8 @@ Sculpt in the front cutout's pixel coordinates. Depth follows the side
 photograph, with the shorter, rounded jaw in the approved 07–12 studies.
 The output contains indexed solids with vertex colour and directional lighting.
 Each vertex carries eight signed coefficients for diffuse studio lighting.
+Curls also carry a tangent and gloss for strand highlights. The last lighting passes
+account for the changes in reflectance after grooming and shaping the accessories.
 There are no images, animation tracks or cameras.
 """
 
@@ -30,6 +32,8 @@ from pathlib import Path
 import numpy as np
 from numpy import cos, exp, pi, sin, sqrt
 from PIL import Image
+from portrait_detail import curl_flow, finish_strands, refine_profile, round_neck
+from portrait_finish import finish_geometry, quantize, refine_muzzle, trim
 from portrait_registration import recompute_normals, register, relight_surface
 from portrait_studies import fit_geometry, paint, refine_colours
 from portrait_surface import align_front, surface_samples
@@ -1329,6 +1333,8 @@ def export(meshes, path, fill=None, surface=None):
             "NORMAL": accessor(n, "<f4", "VEC3", 5126),
             "COLOR_0": accessor(np.rint(rgba * 65535), "<u2", "VEC4", 5123),
         }
+        if name == "Curls" and surface is not None:
+            attrs["_FLOW"] = accessor(curl_flow(p, curl_sections, curl_spans), "i1", "VEC4", 5120)
         if fill is not None:
             # Pack the low-order light response into two aligned attributes.
             light = fill[cursor : cursor + len(p)]
