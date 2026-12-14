@@ -117,7 +117,11 @@ test("touch rotates and pinches, including on narrow screens", async ({
   expect((await capture()).equals(front)).toBe(true);
   await press("touchStart", [125, 195]);
   await press("touchMove", [80, 240]);
+  const hud = page.locator(".zoom-controls");
+  await expect(hud).toHaveCSS("opacity", "0");
+  await expect(page.getByText("Two fingers to pan")).toBeVisible();
   await press("touchEnd", []);
+  await expect(hud).toHaveCSS("opacity", "1");
   expect((await capture()).equals(front)).toBe(false);
   await page.getByText("Spin", { exact: true }).tap();
   await page.getByText("Pause", { exact: true }).tap();
@@ -138,6 +142,41 @@ test("touch rotates and pinches, including on narrow screens", async ({
   await returnToModel.tap();
   await expect(page.getByRole("button", { name: "Spin" })).toBeVisible();
   await page.close();
+});
+
+test("a close inspection can pan across a profile without rotating it", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { capture } = await open(page);
+  const menu = page.getByLabel("Portrait angle");
+  await menu.selectOption("12");
+  for (let i = 0; i < 4; i++) await page.getByLabel("Zoom in").click();
+  const profile = await capture();
+  await expect(page.getByText("Shift + drag to pan")).toBeVisible();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(700, 510);
+  await page.mouse.down();
+  await page.mouse.move(700, 375, { steps: 4 });
+  expect((await capture()).equals(profile)).toBe(false);
+  await expect(menu).toHaveValue("12");
+  await page.mouse.move(700, 510, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  expect((await capture()).equals(profile)).toBe(true);
+  const canvas = page.locator("canvas");
+  await expect(canvas).toHaveCSS("outline-style", "none");
+  for (const button of ["right", "middle"] as const) {
+    await page.mouse.down({ button });
+    await page.mouse.move(835, 510, { steps: 4 });
+    expect((await capture()).equals(profile)).toBe(false);
+    await expect(menu).toHaveValue("12");
+    await page.mouse.move(700, 510, { steps: 4 });
+    await page.mouse.up({ button });
+    expect((await capture()).equals(profile)).toBe(true);
+  }
+  await page.getByLabel("Reset view").click();
+  await expect(page.getByText("Shift + drag to pan")).toBeHidden();
 });
 
 test("the downloadable GLB has rigid mesh parts without morphs or image layers", async ({
