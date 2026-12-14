@@ -693,6 +693,111 @@ test("fine dots move continuously in a slow drag at normal and close zoom", asyn
 test.describe("high-resolution reference comparison", () => {
   test.use({ deviceScaleFactor: 2 });
 
+  for (const viewport of [
+    { width: 1100, height: 950 },
+    { width: 390, height: 844 },
+  ]) {
+    test(`forehead particles stay distinct through the first 20° at ${viewport.width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const { canvas } = await open(page);
+      const start = viewport.width / 2;
+      await page.mouse.move(start, 460);
+      await page.mouse.down();
+      const samples = await canvas.evaluate(
+        async (node: HTMLCanvasElement, start) => {
+          const frame = node.parentElement!.getBoundingClientRect();
+          const box = node.getBoundingClientRect();
+          const ratio = node.width / box.width;
+          const centre =
+            frame.y -
+            box.y +
+            frame.height / 2 -
+            Math.round((frame.height * 10) / 512);
+          const scale =
+            ratio * Math.min(box.width / 1280, (frame.height - 2) / 1395);
+          const w = Math.round(144 * scale),
+            h = Math.round(65 * scale);
+          const ctx = new OffscreenCanvas(w, h).getContext("2d", {
+            willReadFrequently: true,
+          })!;
+          const samples = [];
+          for (let i = 0; i <= 20; i++) {
+            // A small initial move requests a fresh WebGL frame for the baseline.
+            const angle = i || 0.2;
+            const dx = (angle * Math.min(frame.width, frame.height)) / 243;
+            node.dispatchEvent(
+              new PointerEvent("pointermove", {
+                pointerId: 1,
+                clientX: start + dx,
+                clientY: 460,
+                buttons: 1,
+              }),
+            );
+            await new Promise(requestAnimationFrame);
+            // Project one fixed landmark just above the glasses, following the
+            // same patch of skin instead of sampling the background or hairline.
+            const theta = (angle * Math.PI) / 180;
+            const c = Math.cos(theta),
+              s = Math.sin(theta);
+            const pitch = scale / (1 - (320 * c + 43 * s) / 13500);
+            const x = node.width / 2 + pitch * (320 * s - 43 * c);
+            const y = centre * ratio - 166 * pitch;
+            ctx.drawImage(node, Math.round(w / 2 - x), Math.round(h / 2 - y));
+            const px = ctx.getImageData(0, 0, w, h).data;
+            const gray = (i: number) => (px[i] + px[i + 1] + px[i + 2]) / 3;
+            let sum = 0,
+              squares = 0,
+              white = 0,
+              detail = 0;
+            for (let j = w; j < w * h; j++) {
+              if (j % w === 0) continue;
+              const p = j * 4;
+              const value = gray(p);
+              // Count bright dots that have lost their warm tint. A white
+              // reflection can preserve contrast while washing out the turn.
+              if (value > 185 && px[p] - px[p + 2] < 42) white++;
+              sum += value;
+              squares += value * value;
+              detail +=
+                Math.abs(value - gray(p - 4)) +
+                Math.abs(value - gray(p - w * 4));
+            }
+            // Normalise by brightness so the moving key light doesn't mask a
+            // drop in either dot contrast or high-frequency detail.
+            const count = (w - 1) * (h - 1);
+            samples.push({
+              angle,
+              glare: white / count,
+              brightness: sum / count,
+              contrast: Math.sqrt((count * squares) / (sum * sum) - 1),
+              detail: detail / (2 * sum),
+            });
+          }
+          return samples;
+        },
+        start,
+      );
+      await page.mouse.up();
+      for (const sample of samples) {
+        expect(sample.glare, `white glare at ${sample.angle}°`).toBeLessThan(
+          0.025,
+        );
+        expect(
+          sample.brightness,
+          `lit forehead at ${sample.angle}°`,
+        ).toBeGreaterThan(65);
+        for (const key of ["contrast", "detail"] as const) {
+          const ratio = sample[key] / samples[0][key];
+          expect(ratio, `${key} at ${sample.angle}°`).toBeGreaterThan(0.88);
+          expect(ratio, `${key} at ${sample.angle}°`).toBeLessThan(1.12);
+        }
+      }
+    });
+  }
+
   // The approved portraits stay outside the app. Compare the rendered canvas
   // at the reference resolution as well as at low frequency. Report exact
   // pixel differences separately so a silhouette pass cannot imply identity.
