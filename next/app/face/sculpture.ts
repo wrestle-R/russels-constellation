@@ -333,9 +333,12 @@ export async function mountPortrait(
     const angle = Math.hypot(dx, dy);
     if (!angle) return;
     if (mode !== "free" || playing) freeze();
+    // Keep a small drag over the glasses equally precise at close range.
+    // Scale only the angle. The axis must stay normalised at every zoom.
+    const radians = angle / Math.max(1, camera.zoom);
     target
       .premultiply(
-        rotation.setFromAxisAngle(axis.set(dy / angle, dx / angle, 0), angle),
+        rotation.setFromAxisAngle(axis.set(dy / angle, dx / angle, 0), radians),
       )
       .normalize();
     requestRender();
