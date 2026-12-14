@@ -27,6 +27,8 @@ export default function Viewer() {
   const scene = useRef<Awaited<ReturnType<typeof mountPortrait>>>(null);
   const [view, setView] = useState<number | null>(2);
   const [playing, setPlaying] = useState(false);
+  const [magnified, setMagnified] = useState(false);
+  const [limit, setLimit] = useState<"min" | "max" | null>(null);
   const [full, setFull] = useState(false);
   const [canExpand, setCanExpand] = useState(false);
   const [status, setStatus] = useState("loading");
@@ -50,9 +52,13 @@ export default function Viewer() {
         const model = await module.mountPortrait(
           canvas.current,
           bytes,
-          () => setPlaying(false),
+          setPlaying,
           setView,
           controller.signal,
+          (active, atLimit) => {
+            setMagnified(active);
+            setLimit(atLimit);
+          },
         );
         if (controller.signal.aborted) {
           model.dispose();
@@ -162,7 +168,6 @@ export default function Viewer() {
                 aria-pressed={playing}
                 onClick={() => {
                   scene.current.spin(!playing);
-                  setPlaying(!playing);
                 }}
               >
                 {playing ? <Pause size={16} /> : <Orbit size={17} />}

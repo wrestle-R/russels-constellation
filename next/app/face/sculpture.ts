@@ -6,13 +6,16 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 const unit = 0.0002;
+const minZoom = 0.58,
+  maxZoom = 3.6;
 
 export async function mountPortrait(
   canvas: HTMLCanvasElement,
   bytes: ArrayBuffer,
-  onStop: () => void,
+  onSpinChange: (active: boolean) => void,
   onView: (id: number | null) => void,
   signal: AbortSignal,
+  onZoom?: (magnified: boolean, limit: "min" | "max" | null) => void,
 ) {
   const { scene: portrait, parser } = await new GLTFLoader().parseAsync(
     bytes,
@@ -297,13 +300,14 @@ export async function mountPortrait(
     target.copy(portrait.quaternion);
     if (playing) {
       playing = false;
-      onStop();
+      onSpinChange(false);
     }
   }
   function spin(active: boolean) {
     freeze();
     last = performance.now();
     playing = active;
+    if (active) onSpinChange(true);
     if (active) gateTarget.set(0, 0, 1);
     requestRender();
   }
@@ -318,15 +322,57 @@ export async function mountPortrait(
   function reset() {
     freeze();
     camera.zoom = zoom = 1;
-    camera.updateProjectionMatrix();
+    onZoom?.(false, null);
+    zoomModifier = false;
+    pan.set(0, 0);
+    panTarget.set(0, 0);
+    frameCamera();
     cursor = destination = 0;
     mode = "tour";
     portrait.quaternion.identity();
     requestRender();
   }
-  function zoomBy(factor: number) {
-    zoom = THREE.MathUtils.clamp(zoom * factor, 0.58, 3.6);
+  function setZoom(value: number) {
+    const previous = zoom;
+    zoom = THREE.MathUtils.clamp(value, minZoom, maxZoom);
+    if (previous !== zoom)
+      onZoom?.(
+        zoom > 1,
+        zoom === minZoom ? "min" : zoom === maxZoom ? "max" : null,
+      );
+  }
+  function setPan(x: number, y: number, manual: boolean) {
+    const limit = Math.max(manual ? 0.26 : 0, (zoom - 1) / 2) * frameSpan;
+    panTarget.set(
+      THREE.MathUtils.clamp(x, -limit, limit),
+      THREE.MathUtils.clamp(y, -limit, limit),
+    );
     requestRender();
+  }
+  function zoomBy(factor: number, x = 0, y = 0, dx = 0, dy = 0) {
+    const previous = zoom;
+    setZoom(zoom * factor);
+    const scale = zoom / previous;
+    setPan(
+      (panTarget.x - x) * scale + x + dx,
+      (panTarget.y - y) * scale + y + dy,
+      factor === 1,
+    );
+  }
+  // Each finger sends a separate event. Measure the pair against the
+  // start of the gesture so an intermediate clamp can't swallow a pan.
+  let pinchSpan = 0,
+    pinchZoom = 1;
+  const pinchAnchor = new THREE.Vector2();
+  const pinchMidpoint = new THREE.Vector2();
+  function measurePinch() {
+    const [a, b] = contacts.values();
+    const rect = canvas.getBoundingClientRect();
+    pinchMidpoint.set(
+      (a.x + b.x - rect.width) / 2 - rect.left,
+      (a.y + b.y - rect.height) / 2 - rect.top + opticalOffset,
+    );
+    return a.distanceTo(b);
   }
   const rotation = new THREE.Quaternion();
   function turn(dx: number, dy: number) {
@@ -365,7 +411,25 @@ export async function mountPortrait(
     }
   }
   function up(e: PointerEvent) {
-    if (contacts.delete(e.pointerId)) requestRender();
+    if (!contacts.delete(e.pointerId)) return;
+    if (!contacts.size) {
+      panning = false;
+      delete stage.dataset.touching;
+    }
+    requestRender();
+  }
+  // Some browsers send the modifier on the keyboard event but drop it
+  // from the corresponding trackpad/wheel event.
+  let zoomModifier = false;
+  function modifier(e: KeyboardEvent) {
+    zoomModifier = e.ctrlKey || e.metaKey;
+  }
+  function blur() {
+    zoomModifier = false;
+    contacts.clear();
+    panning = false;
+    delete stage.dataset.touching;
+    delete canvas.dataset.pointer;
   }
   function wheel(e: WheelEvent) {
     e.preventDefault();
