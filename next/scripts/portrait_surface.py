@@ -473,6 +473,24 @@ def surface_samples(meshes, photo, curl_sections, *, fit=True):
     # Trace the original dots and the mesh vertices through the same bins.
     hits, depth, uv = intersections(xy, triangles, np.vstack((coords, xy[:, :2])))
     visible = hits[:count] >= 0
+    if not fit and not visible.all():
+        # A narrower joint or tapered lock can uncover a few source rays.
+        # Only move the local contour, never delete or shift the source dots.
+        close_gaps(pos, triangles, coords[~visible])
+        for (vertices, part_normals, _, faces), start in zip(meshes.values(), offsets):
+            patch = pos[start : start + len(vertices)]
+            if np.any(patch != vertices / 0.0002):
+                vertices[:] = patch * 0.0002
+                recompute_normals(vertices, part_normals, faces)
+                unfold_surface(vertices, part_normals, faces)
+        pos = np.vstack(points) / 0.0002
+        xy = project_front(pos)
+        z = pos[:, 2]
+        w = 1 - z / DISTANCE
+        hits, depth, uv = intersections(xy, triangles, np.vstack((coords, xy[:, :2])))
+        visible = hits[:count] >= 0
+    if not fit and not visible.all():
+        raise ValueError(f"{count - visible.sum()} source particles fall outside the finished portrait near {coords[~visible][:5]}")
     uv = uv[:count][visible]
     anchors = triangles[hits[:count][visible]]
     # Screen barycentrics need reciprocal depth correction on curved surfaces.
