@@ -436,3 +436,87 @@ def correct(m, names):
         v, n, _c, f = m[k]
         recompute_normals(v, n, f)
         unfold_surface(v, n, f)
+
+
+def locks(m, fill, curl_spans, amount=1.0, arrange=0.65):
+    p, _n, c, _f = m["Curls"]
+    rng = np.random.default_rng(1874)
+    start = 0
+    sh = varnish(m, fill, "Curls")
+    phases = rng.uniform(0, pi * 2, len(curl_spans))
+    t = np.linspace(0.0, 1.0, 25)
+    weight = np.maximum(0.0, sin(pi * t)) ** 0.82
+    # Read the backbone of each bundle from its fitted paths.
+    band = m["Headband"][0][:-2].reshape(-1, 40, 3).mean(1) / 0.0002
+    tree = cKDTree(band)
+    for (span, count, sides), phase in zip(curl_spans, phases):
+        tube = p[span].reshape(5, -1, 3)[:, :-2].reshape(5, count, sides, 3) / 0.0002
+        center = tube.mean((0, 2))
+        guide = smooth_curve(center, 1.05, axis=0, mode="nearest")
+        tangent = unit(np.gradient(guide, axis=0))
+        outward = unit((guide - [1, 145, -25]) * [1.2, 0.93, 1.1])
+        side = unit(np.cross(tangent, outward))
+        radial = unit(np.cross(side, tangent))
+        lift = smooth(guide[:, 1], 40.0, 275.0)
+        back = smooth(guide[:, 2], 92.0, -239.0)
+        clearance = smooth(tree.query(guide)[0], 64.0, 108.0)
+        inside = smooth(abs(radial[:, 2]), 0.08, 0.53)
+        coverage = weight * (0.30 + 0.70 * inside) * (0.67 + 0.33 * clearance)
+        # Vary the height and pitch at which the ringlets break through the crown.
+        arch = (0.65 + 0.35 * sin(phase)) * (0.83 + 0.17 * cos(7 * t + phase))
+        bulk = coverage * (0.52 + 0.48 * lift) * arch
+        rise = amount * bulk * (5 + 10 * back)
+        wave = sin(9 * t + phase) * 3.2 + sin(4 * t + 0.7 * phase) * 2.7
+        bright = sin(1.8 * pi * t + phase) ** 6
+        warm = rng.uniform(0.8, 1.19)
+        for k, (sides, radius) in enumerate(
+            zip([5] * 5 + [4] * 4, [17, 11, 7, 4, 2.15, 2.7, 1.56, 1.75, 1.28])
+        ):
+            end = start + sides * count
+            section = p[start:end].reshape(count, sides, 3)
+            rings = section / 0.0002
+            path = rings.mean(1)
+            offset = rings - path[:, None]
+            v = path - guide
+            strength = [0.67, 0.86, 1.0, 1.0, 1.0, 0.8, 0.49, 0.68, 0.75][k]
+            across = [-2.0, 6.0, -10.0, -7.3, 12.8, 14.8, -14.4, 4.0, 10.0][k]
+            high = [-1, -1, 4.0, 8.0, 4.0, 7.0, 14.0, 15.0, 15.0][k]
+            shift = across + wave + 1.3 * sin(t * 13 + phase + 0.81 * k)
+            height = high + 1.8 * cos(7 * t + phase + k * 0.64)
+            bias = (side * shift[:, None] + radial * height[:, None]) * weight[:, None]
+            motion = (bias - v) * (arrange * strength * coverage[:, None])
+            motion += radial * rise[:, None]
+            width = np.linalg.norm(offset, axis=2).mean(1)
+            # Thicker grouped locks emerge out of a dark mass. Retain fine tips.
+            thicken = 1.0 + amount * weight * (0.62 + 0.38 * inside) * (0.86 + 0.14 * lift) * (
+                np.clip(radius * weight / np.maximum(width, 0.01), 1.0, 2.84) - 1.0
+            )
+            # Ease the lower edge of the locks into the side fade.
+            fade = (1.0 - lift) * smooth(abs(guide[:, 0]), 176., 318.) * weight
+            origin = path + motion - outward * (15.0 * fade[:, None])
+            adjusted = offset * thicken[:, None, None]
+            if k < 3:
+                breadth = np.einsum("ijk,ik->ij", offset, side)
+                adjusted += side[:, None] * breadth[:, :, None] * (0.25 * amount * weight)[:, None, None]
+                depth = np.einsum("ijk,ik->ij", offset, radial)
+                adjusted += radial[:, None] * depth[:, :, None] * (0.21 * weight)[:, None, None]
+            section[:] = (origin[:, None] + adjusted) * 0.0002
+            # Give fibres sharing a lock common broad specular crests.
+            curve = c[start:end].reshape(count, sides, 3)
+            old = curve ** (1 / 2.2)
+            # Warm tip and cool grazing reflection on a softly lit base.
+            peak = smooth_curve(old.mean((1, 2)), 1.5)
+            sheen = warm * (0.054 + 0.115 * bright + 0.13 * peak) * (0.81 + 0.19 * lift)
+            glow = (0.125 + 0.64 * peak + 0.31 * bright) * weight
+            value = [0.96, 1.04, 1.12, 1.12, 1.0, 1.05, 0.86, 0.88, 0.96][k]
+            body = (sheen + 0.114 * glow) * value
+            shared = body[:, None] * np.array([1.0, 0.918, 0.853])
+            silk = 0.74 if k < 5 else 0.58
+            tone = old * (1 - silk) + shared[:, None] * silk
+            curve[:] = np.minimum(1, tone) ** 2.2
+            sh[start:end] = (
+                np.rint(smooth_curve(sh[start:end].reshape(count, sides, 8).astype("f"), 0.9, axis=0) * 0.49)
+                .astype("i1")
+                .reshape(-1, 8)
+            )
+            start = end + 2
