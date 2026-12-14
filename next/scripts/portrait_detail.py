@@ -93,3 +93,63 @@ def separate_strands(meshes, curl_sections):
             drift += radial * (-[1.9, 0.52, 0.2][strand] * weight[:, None])
         ring[:] = center[:, None] + section + drift[:, None] * 0.0002
         start = end + 2
+
+
+def groom_beard(meshes):
+    # Fit to the finished jaw. Some short hairs otherwise end inside
+    # the cheek when the common sculpt is registered to the front.
+    points, normals, _, f = meshes["Head"]
+    recompute_normals(points, normals, f)
+    head = points / 0.0002
+    hairs = meshes["Stubble"][0].reshape(-1, 18, 3)
+    tree = cKDTree(head)
+    roots = hairs[:, -2] / 0.0002
+    _, idx = tree.query(roots)
+    delta = roots - head[idx]
+    lift = (delta * normals[idx]).sum(1)
+    hairs -= ((lift + 1.65)[:, None] * normals[idx])[:, None] * 0.0002
+    # Use the most recessed strands to form the two halves of the moustache.
+    ids = np.argsort(lift)[:520]
+    rng = np.random.default_rng(349)
+    x, y, z = head.T
+    dist = abs(x - 8)
+    mask = (
+        (z > 313)
+        & (-y > 199 + 0.0022 * dist**2)
+        & (-y < 249 + 0.0009 * dist**2)
+        & (dist < 135)
+        & (dist > 5)
+    )
+    samples = rng.choice(np.flatnonzero(mask), len(ids), replace=False)
+    root = head[samples]
+    N = normals[samples]
+    direction = np.column_stack(
+        [
+            np.sign(root[:, 0] - 8) * rng.uniform(0.23, 1.1, len(ids)),
+            -np.ones(len(ids)),
+            rng.uniform(-0.25, 0.25, len(ids)),
+        ]
+    )
+    T = unit(direction - N * (direction * N).sum(1, keepdims=True))
+    t = np.linspace(0, 1, 4)
+    length = rng.uniform(9.0, 21.0, (len(ids), 1))
+    path = (
+        root[:, None]
+        + T[:, None] * (length * t)[:, :, None]
+        + N[:, None] * (length * (0.92 * t - 0.55 * t * t) - 1.5)[:, :, None]
+    )
+    e1 = unit(np.cross(N, T))
+    e2 = np.cross(e1[:, None], unit(np.gradient(path, axis=1)))
+    angle = np.arange(4) * pi / 2
+    ring = (
+        e1[:, None, None] * cos(angle)[None, None, :, None]
+        + e2[:, :, None] * sin(angle)[None, None, :, None]
+    )
+    hairs[ids, :16] = (
+        (
+            path[:, :, None]
+            + ring * np.array([0.62, 0.86, 0.54, 0.12])[None, :, None, None]
+        )
+        * 0.0002
+    ).reshape(-1, 16, 3)
+    hairs[ids, 16:] = path[:, [0, -1]] * 0.0002
