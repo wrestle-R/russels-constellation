@@ -39,11 +39,12 @@ export async function mountPortrait(
     releaseModel();
     throw new DOMException("Cancelled", "AbortError");
   }
-  // Use the same per-pixel point coverage as the 2D renderer.
+  // Resolve subpixel silhouettes on standard displays. The native pixel
+  // grid already supplies the extra coverage samples on high-DPI screens.
   const renderer = new THREE.WebGLRenderer({
     canvas,
     alpha: true,
-    antialias: false,
+    antialias: window.devicePixelRatio < 1.6,
   });
   renderer.toneMapping = THREE.NoToneMapping;
   const scene = new THREE.Scene();
