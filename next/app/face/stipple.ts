@@ -427,6 +427,61 @@ export function stipple(
           // Short hairs catch a narrow warm reflection across the cheek.
           ink+=vec3(.069,.05,.036)*smoothstep(.30,.63,base.r);
         #endif
+        #ifdef STRAND_LIGHTING
+          // A lock shares a broad highlight with finer reflections on
+          // the individual fibres as they leave its curve.
+          vec3 T=normalize(normalMatrix*_flow.xyz);
+          float width=_flow.w;
+          vec3 local=position*vec3(8.4,7.9,7.8)+vec3(0.,-.17,.104);
+          vec3 outward=normalize(normalMatrix*local);
+          vec3 H=normalize(vec3(-.46,.89,.41)+V);
+          vec3 K=normalize(vec3(1.,.71,-.13)+V);
+          float key=smoothstep(-.21,.79,dot(outward,H));
+          float streak=exp(-pow(abs(dot(H,T)+.04)/.255,2.));
+          float shine=exp(-pow(abs(dot(K,T)-.08)/.156,2.));
+          float grazing=smoothstep(-.64,.61,dot(N,H));
+          float fiber=(key*streak*(.31+.69*grazing)+.52*shine*smoothstep(-.28,.82,dot(outward,K)))*width;
+          ink*=mix(0.88,0.92,smoothstep(.1,.42,ink.r));
+          ink*=.82+.32*smoothstep(.064,.22,ink.r);
+          ink+=vec3(1.,0.793,0.665)*(0.325*fiber);
+          ink+=vec3(1.,.9,.84)*width*0.25*smoothstep(.4,.94,dot(N,K))*shine;
+          ink+=vec3(.039,.032,.027)*width*key;
+          float nape=smoothstep(.034,.075,-position.z)*(1.-smoothstep(.025,.085,position.y));
+          ink+=vec3(.12,.10,.084)*nape*(.31+1.22*width)*(.20+.80*grazing);
+          // Light the stray strands around the body of each curl.
+          float fringe=smoothstep(.56,.815,width);
+          float filament=fringe*(.18+.82*max(key,shine));
+          ink*=.675+.284*fringe;
+          ink+=vec3(1.,.872,.753)*filament*(.162+.244*streak)*(1.-.59*nape);
+          ink*=.935;
+          ink+=vec3(.186,.158,.134)*smoothstep(.25,.55,base.r);
+          ink+=vec3(.027,.022,.018)*(.60+.40*key)*(1.-fringe)*(1.-smoothstep(.125,.36,ink.r));
+          // A narrow reflection along the fibres inside each crest. The
+          // broad key light colours the lock, only a few fibres catch this.
+          float taper=smoothstep(.24,.52,width)*(1.-smoothstep(.81,1.,width));
+          float satin=exp(-pow(abs(dot(T,H)+.056)/.120,2.));
+          float edgeKey=smoothstep(.06,.44,dot(outward,K));
+          float cascade=exp(-pow(abs(dot(T,K)-.043)/.105,2.));
+          float lobe=satin*key*smoothstep(.08,.79,dot(N,H))
+            +.85*edgeKey*cascade*smoothstep(.1,.79,dot(N,K));
+          ink+=vec3(1.,.917,.826)*0.166*taper*lobe*(1.-nape);
+          // Softer, shared body of the lock beneath the narrow glints.
+          float body=1.-smoothstep(.16,.43,ink.r);
+          ink*=.871+.062*(1.-body);
+          float rear=smoothstep(.012,.048,-position.z);
+          // Diffuse bounce underneath the back curls leaves their
+          // silhouettes legible without another silver rim.
+          ink+=rear*body*vec3(.054,.046,.039)*(.43+.57*grazing);
+          ink+=mix(vec3(.019,.017,.016),vec3(.034,.028,.023),rear)*body*(.4+.6*key);
+          ink+=mix(vec3(.102,.075,.058),vec3(.10,.095,.098),rear)*(.35+.65*key)*grazing*streak*width;
+
+          // Split broad crests into a dim body and narrow travelling glints.
+          ink*=.74*vec3(1.,.954,.884);
+          ink*=1.-.12*smoothstep(.042,.077,position.z)*smoothstep(.12,.37,ink.r);
+          ink=max(vec3(.015),ink*1.14-.024);
+          ink+=vec3(.094,.076,.057)*streak*width*shine;
+          ink+=.047*fringe*streak*key*vec3(1.,.77,.54);
+        #endif
         gl_Position=projectionMatrix*eye;
       }`,
     fragmentShader: `
