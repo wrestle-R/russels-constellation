@@ -49,9 +49,21 @@
   color: var(--muted);
   white-space: nowrap;
   font-size: 12px;
+  pointer-events: none;
+}
+.footer span {
+  /* The zoomed portrait can fill the frame behind these instructions. */
+  min-width: 152px;
+  text-align: center;
+  color: #c8c8c8;
+  background: rgb(14 14 14 / 88%);
+  box-shadow: 0 0 10px 6px rgb(14 14 14 / 88%);
+  border-radius: 4px;
+  padding: 2px 0;
 }
 .views,
 .footer button {
+  pointer-events: auto;
   color: var(--ink);
   display: flex;
   gap: 8px;
@@ -81,6 +93,35 @@
 .views:hover,
 .footer button:hover {
   background: var(--surface-2);
+}
+.panHint {
+  display: none;
+}
+@media (pointer: coarse) {
+  .whenZoomed,
+  .footer span {
+    display: none;
+  }
+  .panHint {
+    display: inline;
+    color: #e4d8cb;
+    font-size: 10px;
+    letter-spacing: 0.5px;
+  }
+}
+/* Keep the centre of a pinch clear until the last finger lifts. */
+.stage ~ :global(.zoom-controls),
+.stage ~ .footer {
+  transition: opacity 140ms ease-out;
+}
+.stage[data-touching] ~ :global(.zoom-controls),
+.stage[data-touching] ~ .footer {
+  opacity: 0;
+  transition-duration: 70ms;
+}
+.stage[data-touching] ~ :global(.zoom-controls),
+.stage[data-touching] ~ .footer :is(button, .views) {
+  pointer-events: none;
 }
 @media (max-width: 580px) and (orientation: portrait) {
   .stage {

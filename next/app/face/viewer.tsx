@@ -117,7 +117,14 @@ export default function Viewer() {
           </span>
           <span>
             Russel’s
-            <span className="brand-subtitle">constellation · 3D portrait</span>
+            <span className="brand-subtitle">
+              <span className={magnified ? styles.whenZoomed : undefined}>
+                constellation · 3D portrait
+              </span>
+              {magnified && (
+                <span className={styles.panHint}>Two fingers to pan</span>
+              )}
+            </span>
           </span>
         </a>
         <div className="topbar-actions">
@@ -221,7 +228,11 @@ export default function Viewer() {
                   ))}
                 </select>
               </label>
-              <span>Scroll to turn · Drag freely</span>
+              <span>
+                {magnified
+                  ? "Shift + drag to pan"
+                  : "Scroll views · Drag freely"}
+              </span>
             </div>
           </>
         ) : status === "loading" ? (
