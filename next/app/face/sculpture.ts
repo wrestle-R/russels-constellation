@@ -293,7 +293,9 @@ export async function mountPortrait(
   observer.observe(stage);
   resize();
 
+  let wheelIdle: number | undefined;
   function freeze() {
+    window.clearTimeout(wheelIdle);
     mode = "free";
     gateTarget.copy(gate);
     velocity = 0;
@@ -452,11 +454,21 @@ export async function mountPortrait(
   function wheel(e: WheelEvent) {
     e.preventDefault();
     const scale = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 100 : 1;
-    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-    const steps = THREE.MathUtils.clamp((delta * scale) / 100, -3, 3);
+    const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+    const steps = ((horizontal ? e.deltaX : e.deltaY) * scale) / 100;
     if (!steps) return;
-    if (e.ctrlKey || e.metaKey) zoomBy(Math.exp(-0.2 * steps));
-    else {
+    if (e.ctrlKey || e.metaKey || zoomModifier) {
+      const rect = canvas.getBoundingClientRect();
+      zoomBy(
+        Math.exp(-0.2 * THREE.MathUtils.clamp(steps, -3, 3)),
+        e.clientX - rect.left - rect.width / 2,
+        e.clientY - rect.top - rect.height / 2 + opticalOffset,
+      );
+    } else if (horizontal) {
+      // A horizontal swipe turns around the vertical axis only. Vertical
+      // scrolling follows the complete tour, including the high/low views.
+      turn(THREE.MathUtils.degToRad(steps * 18), 0);
+    } else {
       // Resume the tour at the nearest orientation after a free drag.
       // Ease out the remaining tilt instead of cutting to a preset.
       if (mode === "free") {
@@ -471,11 +483,24 @@ export async function mountPortrait(
         preset(tour[nearest]);
       }
       if (!frame) last = performance.now();
-      destination = THREE.MathUtils.clamp(
-        destination + steps,
-        cursor - 4,
-        cursor + 4,
-      );
+      // Preserve fractional input and whole notches even if multiple
+      // wheel events arrive between rendered frames.
+      // A legacy mouse detent can be 120 CSS pixels. Accumulating it as
+      // 1.2 stops skips every sixth view. Keep trackpad fractions intact.
+      const notches =
+        e.deltaMode === 0 && e.deltaY % 120 === 0 ? e.deltaY / 120 : steps;
+      destination += notches;
+      window.clearTimeout(wheelIdle);
+      // Let a trackpad glide freely, then settle between gestures.
+      if (!Number.isInteger(destination)) {
+        wheelIdle = window.setTimeout(() => {
+          // A negative half-notch must settle toward the previous stop
+          // even if the interpolator has wrapped it into [0, tour.length).
+          destination = notches < 0 ? Math.ceil(destination - 0.5) : Math.floor(destination + 0.5);
+          last = performance.now();
+          requestRender();
+        }, 310);
+      }
       requestRender();
     }
   }
@@ -522,8 +547,37 @@ export async function mountPortrait(
   canvas.addEventListener("lostpointercapture", up, options);
   canvas.addEventListener("pointercancel", up, options);
   canvas.addEventListener("pointerup", up, options);
-  canvas.addEventListener("wheel", wheel, { ...options, passive: false });
-  canvas.addEventListener("keydown", key, options);
+  canvas.addEventListener(
+    "contextmenu",
+    (e) => {
+      if (zoom >= 1 && e.button === 2) e.preventDefault();
+    },
+    options,
+  );
+  canvas.addEventListener(
+    "auxclick",
+    (e) => {
+      if (zoom >= 1) e.preventDefault();
+    },
+    options,
+  );
+  canvas.addEventListener("blur", () => delete canvas.dataset.pointer, options);
+  window.addEventListener("keydown", modifier, options);
+  window.addEventListener("keyup", modifier, options);
+  window.addEventListener("blur", blur, options);
+  const viewport = stage.parentElement ?? stage;
+  // Capture once for both the canvas and the overlay controls. A native
+  // select retains its own scrolling while its option list is open.
+  viewport.addEventListener(
+    "wheel",
+    (event) => {
+      if (event.target instanceof Element && event.target.closest("select"))
+        return;
+      wheel(event);
+    },
+    { ...options, passive: false, capture: true },
+  );
+  window.addEventListener("keydown", key, options);
   canvas.addEventListener("dblclick", reset, options);
   canvas.addEventListener("webglcontextrestored", requestRender, options);
   window.addEventListener("resize", resize, options);
@@ -534,7 +588,9 @@ export async function mountPortrait(
     spin,
     zoom: (direction: number) => zoomBy(1.22 ** direction),
     dispose() {
+      window.clearTimeout(wheelIdle);
       listeners.abort();
+      blur();
       observer.disconnect();
       cancelAnimationFrame(frame);
       releaseModel();
