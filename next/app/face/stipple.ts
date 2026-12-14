@@ -1,4 +1,4 @@
-import { coverageShader } from "./particles";
+import { coverageShader, pigmentShader } from "./particles";
 import * as THREE from "three";
 
 const side = 64;
@@ -92,7 +92,15 @@ export function stipple(
   const glasses = mesh.userData.part === "glasses";
   return new THREE.ShaderMaterial({
     vertexColors: true,
+    transparent: lens,
     defines: {
+      ...(mesh.name === "Eyes" ? { EYES: 1 } : {}),
+      ...(mesh.name === "Bridge" ? { BRIDGE: 1 } : {}),
+      ...(mesh.name === "Head" ? { SCALP: 1 } : {}),
+      ...(mesh.name === "Headphone_shells" ? { SHELL: 1 } : {}),
+      ...(mesh.name === "Headband" || mesh.name === "Yokes" ? { BAND: 1 } : {}),
+      ...(mesh.name === "Stubble" ? { BEARD: 1 } : {}),
+      ...(mesh.geometry.hasAttribute("_flow") ? { STRAND_LIGHTING: 1 } : {}),
       ...(mesh.geometry.hasAttribute("_fill") ? { STUDIO_FILL: 1 } : {}),
       ...(mesh.geometry.hasAttribute("_pigment") ? { SURFACE_SAMPLES: 1 } : {}),
     },
@@ -114,17 +122,28 @@ export function stipple(
           : lens
             ? 0.036
             : audio
-              ? 0.39
+              ? 0.205
               : glasses
-                ? 0.42
+                ? 0.27
                 : 0.021,
       },
       grain: {
-        value: curl ? 0.9 : lens ? 1.08 : glasses ? 0.86 : audio ? 0.93 : 0.81,
+        value: curl
+          ? 0.85
+          : lens
+            ? 1.08
+            : glasses
+              ? 0.805
+              : audio
+                ? 0.87
+                : 0.81,
       },
       lens: { value: lens ? 1 : 0 },
     },
     vertexShader: `
+      #ifdef STRAND_LIGHTING
+        attribute vec4 _flow;
+      #endif
       #ifdef SURFACE_SAMPLES
         attribute vec4 _pigment;
         ${coverageShader}
@@ -145,6 +164,10 @@ export function stipple(
         attribute vec4 _fill, _bounce;
       #endif
       uniform float sheen, lens, gain, skin, curls, frame, audio;
+      #ifndef SURFACE_SAMPLES
+        uniform float size, density;
+      #endif
+      ${pigmentShader}
       void main(){
         vec4 eye=modelViewMatrix*vec4(position,1.);
         vec3 N=normalize(normalMatrix*normal);
@@ -165,7 +188,9 @@ export function stipple(
         float warmth=smoothstep(.03,.25,base.r-base.b);
         base=mix(base,vec3(dot(base,vec3(.3,.59,.11))),warmth*.035);
         base*=mix(vec3(1.),vec3(1.,1.,.99),warmth);
-        ink=base*gain*(.775+.188*diffuse+.064*rim)+sheen*(spec+.64*edge)+.012*rim;
+        vec3 reflection=mix(vec3(1.),vec3(1.,.81,.654),skin);
+        ink=base*gain*(.775+.188*diffuse+.064*rim)
+            +reflection*(sheen*(spec+.64*edge)+.012*rim);
         // The acetate and amber glass share the same softbox. The glass
         // reflects a thin line along its upper edge and transmits warm light.
         vec3 R=reflect(-V,N);
@@ -176,7 +201,7 @@ export function stipple(
         ink+=lens*vec3(.062,.046,.031)*(.58*skyline+.55*strip);
         // Grazing light reveals the bevel at the edge of the cups.
         float bevel=pow(1.-max(0.,dot(N,V)),5.);
-        ink+=audio*(.068*bevel+.061*strip+.021*skyline)*smoothstep(-.25,.7,N.y);
+        ink+=audio*(.032*bevel+.030*strip+.012*skyline)*smoothstep(-.25,.7,N.y);
         ink*=1.-lens*.08;
         float upper=smoothstep(.001,.017,position.y);
         ink+=lens*upper*vec3(.036,.031,.012)*(.2+.8*skyline);
@@ -274,7 +299,7 @@ export function stipple(
         ink+=lens*vec3(.054,.024,.004)*amber;
         // Cool the brightest points on the bridge of the nose and forehead.
         ink+=skin*vec3(-.012,.006,.017)*smoothstep(.32,.53,ink.r);
-        ink*=1.-frame*(1.-upperFrame)*.14;
+        ink*=1.-frame*(1.-upperFrame)*.08;
         // Reflected light at the back of the curls separates the nape from the field.
         float hair=smoothstep(.025,.063,-position.z)*(1.-smoothstep(.051,.104,position.y));
         float edgeLight=max(0.,1.-abs(dot(N,V)));
