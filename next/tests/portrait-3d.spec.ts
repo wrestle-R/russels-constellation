@@ -279,6 +279,67 @@ test("pinching above or below the glasses keeps the chosen feature under the fin
   }
 });
 
+test("the crown and chin clear both edges throughout a diagonal phone swipe", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: "reduce",
+  });
+  try {
+    const { canvas } = await open(page);
+    const session = await page.context().newCDPSession(page);
+    const swipe = async () => {
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: 62, y: 568, id: 0 }],
+      });
+      for (let i = 1; i <= 32; i++) {
+        await session.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: 62 + i * 8.3, y: 568 - i * 6.5, id: 0 }],
+        });
+      }
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+    };
+    const frames = await canvas.evaluateHandle((node: HTMLCanvasElement) => {
+      // Read the side strips and the centre after each touch move, before
+      // WebGL clears. A blank buffer is not evidence of a clear margin.
+      const strip = Math.round(4 * devicePixelRatio);
+      const ctx = new OffscreenCanvas(strip, node.height).getContext("2d", {
+        willReadFrequently: true,
+      })!;
+      const occupied = (x: number) => {
+        ctx.clearRect(0, 0, strip, node.height);
+        ctx.drawImage(node, -x, 0);
+        const { data } = ctx.getImageData(0, 0, strip, node.height);
+        for (let i = 3; i < data.length; i += 4) if (data[i]) return true;
+        return false;
+      };
+      const samples: boolean[] = [];
+      node.addEventListener("pointermove", () =>
+        requestAnimationFrame(() => {
+          if (occupied(Math.floor(node.width / 2)))
+            samples.push(occupied(0) || occupied(node.width - strip));
+        }),
+      );
+      return samples;
+    });
+    await swipe();
+    const clipped = await frames.jsonValue();
+    expect(clipped.length).toBeGreaterThan(12);
+    expect(clipped).not.toContain(true);
+  } finally {
+    await page.close();
+  }
+});
+
 test("the downloadable GLB has rigid mesh parts without morphs or image layers", async ({
   request,
 }) => {
