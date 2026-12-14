@@ -185,8 +185,12 @@ export function createParticles(
         // At high DPI the 2D renderer resamples its canvas. Spread a little
         // of the bright core into the edge here, keeping the true centres.
         float a=mix(.3,.04,soft), b=mix(.92,1.16,soft);
-        if(r>b)discard;
-        gl_FragColor=vec4(shade,(1.-smoothstep(a,b,r))*opacity*(1.-.065*soft));
+        float sprite=1.-smoothstep(a+.16*core,b-.134*core,r);
+        float aa=(1.-smoothstep(1.75,2.32,diameter))*mix(.97,0.68,smoothstep(1.3,1.74,diameter));
+        float radius=0.89*clamp(sqrt(diameter/1.55),.90,1.12)*(1.-.30*core);
+        float w=max(0.,1.-dot(delta,delta)/(radius*radius));
+        float integrated=w*w*(.62+.38*w)*diameter*diameter*0.31582/(radius*radius);
+        gl_FragColor=vec4(shade,mix(sprite,integrated,aa)*opacity*(1.-.065*soft));
       }`,
   });
   return new THREE.Points(geometry, material);
