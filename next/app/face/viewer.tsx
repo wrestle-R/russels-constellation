@@ -163,14 +163,18 @@ export default function Viewer() {
             <div className="zoom-controls">
               <button
                 className="icon-button"
+                disabled={limit === "max"}
                 aria-label="Zoom in"
+                title="Zoom in · Ctrl + scroll"
                 onClick={() => scene.current.zoom(1)}
               >
                 <Plus size={18} />
               </button>
               <button
                 className="icon-button"
+                disabled={limit === "min"}
                 aria-label="Zoom out"
+                title="Zoom out · Ctrl + scroll"
                 onClick={() => scene.current.zoom(-1)}
               >
                 <Minus size={18} />

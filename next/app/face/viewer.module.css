@@ -137,3 +137,8 @@
     display: none;
   }
 }
+
+.stage ~ :global(.zoom-controls) button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
