@@ -382,3 +382,57 @@ def cups(m, fill, strength=0.82):
                 .astype("i1")
                 .reshape(-1, 8)
             )
+
+
+def yokes(m, fill):
+    p, _n, c, _f = m["Yokes"]
+    for sign, v, color in zip((-1, 1), np.split(p, 2), np.split(c, 2)):
+        # Shape the moving fork and a close-fitting cuff at its junction with the band.
+        arm, clip = v[:3232].reshape(101, 32, 3), v[3234:-2].reshape(39, 32, 3)
+        u = np.linspace(-1.0, 1.0, 101)
+        a = u * 1.42
+        t = np.arange(32) * pi / 16
+        y0 = -20 + 9 * sign
+        y = y0 + 160 * cos(a) + 14 * sin(a) * -1
+        z = -96 + 157 * sin(a) + 12 * cos(a)
+        x = sign * (407 + 15.0 * bell(u, 0.15, 0.64) + 0.233 * (y - y0) + 0.154 * (z + 96))
+        shift = sign * (21.5 * power(sin(t)) - 2 * power(cos(t)))
+        r = 16.5 * power(cos(t))
+        pos = np.stack(
+            [x[:, None] + shift, y[:, None] + r * cos(a)[:, None], z[:, None] + r * sin(a)[:, None]], 2
+        )
+        # Seat the ends in the cup rather than leaving an open arc.
+        pos[:, :, 0] -= sign * 16 * smooth(abs(u), 0.55, 1.0)[:, None]
+        arm[:] = pos * 0.0002
+        v[3232:3234] = arm[[0, -1]].mean(1)
+        h = np.linspace(0, 1, 39)
+        t = np.arange(32) * pi / 16
+        # Cuff hugs the headband and tapers out to meet the outer yoke.
+        c0 = 434 + 31 * smooth(h, 0.0, 1.0)
+        x = sign * (c0[:, None] + power(cos(t)) * (24 + 10 * (1.0 - h[:, None])))
+        y = 191 + 4 * sign - 81 * h[:, None] + 0.0 * x
+        z = -96 + 16 * h[:, None] + power(sin(t)) * (63.0 - 10 * h[:, None])
+        pos = np.stack([x, y, z], axis=2)
+        clip[:] = pos * 0.0002
+        v[-2:] = clip[[0, -1]].mean(1)
+        tone = (
+            0.223
+            + 0.031 * power(cos(t))
+            - 0.086 * bell(h, 0.077, 0.033)[:, None]
+            + 0.064 * bell(h, 0.148, 0.036)[:, None]
+        )
+        color[3234:-2] = np.clip((tone[:, :, None] * [1.0, 0.982, 1.01]) ** 2.2, 0, 1).reshape(-1, 3)
+    varnish(m, fill, "Yokes")[:] = 0
+    for key in ["Headphone shells", "Yokes"]:
+        v = m[key][0]
+        x, y, z = v.T / 0.0002
+        width = smooth(abs(x), 416.0, 453.0)
+        v[:, 0] += 0.0002 * np.sign(x) * width * (5.5 * bell(y, 90.0, 42.0) + 2.4 * bell(y, -221.0, 44.0))
+        v[:, 1] -= 0.0002 * 2.2 * bell(y, -216.0, 31.0)
+
+
+def correct(m, names):
+    for k in names:
+        v, n, _c, f = m[k]
+        recompute_normals(v, n, f)
+        unfold_surface(v, n, f)
