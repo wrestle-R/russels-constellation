@@ -795,7 +795,31 @@ export function stipple(
         float backing=((1.-wide)*.12+(.04+.085*wide)*closeUp)*(1.-cover);
         colour=max(colour,ink*backing);
         // Maintain the energy of the fine grains at high pixel density.
-        colour*=1.-.022*wide*(1.-.8*packedDots);
+        colour*=1.-(.022+.024*(1.-separated))*wide*(1.-.8*packedDots);
+        // Integrate a small fraction of the grain into its local diffuse
+        // colour where both the source dots and fine grains are resolved.
+        colour=mix(colour,ink,.025*wide*(1.-separated)*(1.-cover));
+        // On dense displays the source dots cover less area as the camera
+        // moves in. Restore the diffuse floor without widening their cores.
+        colour+=wide*macro*.083*ink*smoothstep(.08,.26,value)*(1.-smoothstep(.36,.72,value));
+        colour*=1.+wide*macro*.14*detailGain;
+        colour*=1.-.075*solid*macro*smoothstep(.53,.91,value);
+        #ifdef SCALP
+          // Project onto the cut itself, where there are no source samples.
+          // A tilted tangent plane carries the same grain under the nape.
+          vec3 neck=pos*220.;
+          float depth=-neck.y-.34*(neck.z+153.);
+          float cut=smoothstep(520.,590.,depth)*smoothstep(.54,.85,face.y);
+          vec2 tangent=vec2(p.x,(p.z-.34*p.y)*.947);
+          // Coarser grains remain visible even when the base is foreshortened.
+          float fleck=dotField(tangent*.72,-.78);
+          if(layers.y>0.) fleck=mix(fleck,dotField(tangent*1.018234,-.78),layers.y);
+          float radius=length((neck.xz-vec2(6.,-139.))/vec2(270.,220.));
+          float bounce=.68+.32*smoothstep(.12,.68,radius)-.35*smoothstep(.74,1.03,radius);
+          // Modulate the lit neck instead of replacing its diffuse colour.
+          vec3 stipple=ink*bounce*max(.16,1.+3.2*(fleck-.159)*layers.z);
+          colour=mix(colour,stipple,cut*.78);
+        #endif
         #ifdef STRAND_LIGHTING
           colour*=vec3(.941,.923,.906);
         #endif
