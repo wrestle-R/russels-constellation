@@ -746,7 +746,7 @@ export function stipple(
         #endif
         // Reserve a soft luminous core for the highlights of the bevel.
         float bevelShine=smoothstep(.35,.65,ink.r);
-        colour+=frame*.045*bevelShine*(.42+smoothstep(.10,.70,dotMask));
+        colour+=frame*vec3(.081,.095,.11)*bevelShine*(.42+smoothstep(.10,.70,dotMask));
         // Maintain the hue of warm highlights where several grains overlap.
         float excess=max(colour.r-1.,0.);
         vec3 compressed=colour/(1.+excess);
