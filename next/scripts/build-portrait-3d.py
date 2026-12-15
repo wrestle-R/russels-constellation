@@ -564,7 +564,7 @@ def eye(sign):
     )
     c = mix(c, iris, smooth(radius, 25, 21))
     c = mix(c, [16, 10, 8], smooth(radius, 12, 9))
-    c = mix(c, [174, 148, 108], exp(-(((dx - 6) / 3.0) ** 2) - ((dy + 6) / 3.0) ** 2))
+    c = mix(c, [251, 239, 215], exp(-(((dx + 6) / 4.6) ** 2) - ((dy + 6) / 4.2) ** 2))
     c = mix(c, [116, 67, 51], smooth(abs(t), 0.68, 1))
     solid("Eyes", xyz(x, y, z), c)
     a, v = grid(40, 82)
