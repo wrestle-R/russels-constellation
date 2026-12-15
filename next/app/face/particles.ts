@@ -140,7 +140,8 @@ export function createParticles(
         // of its projected area and opacity constant during the transition.
         float aperture=1.-.8*(1.-soft*.18)*(1.-opacity)*min(1.,density*2.6/size);
         core=(1.-opacity)*(1.-smoothstep(1.,1.23,2.6*density/size));
-        diameter*=sqrt(aperture);
+        float magnified=smoothstep(1.2,2.5,2.6*density/size);
+        diameter*=sqrt(aperture)*(1.+magnified*mix(.028,-.03,soft));
         opacity/=aperture;
         extent=max(2.,diameter*(1.+.16*soft))+2.*max(abs(fleckOffset.x),abs(fleckOffset.y));
         gl_PointSize=extent;
