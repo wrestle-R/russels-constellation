@@ -206,6 +206,9 @@ export function createParticles(
         float forward=smoothstep(.86,.99,normalMatrix[2].z)*
           (1.-smoothstep(.04,.28,abs(normalMatrix[1].z)));
         shade*=1.+forward*sheen*vec3(.115,.069,.018)*(1.-smoothstep(.73,1.,shade.r));
+        // Roll off only the hottest samples under the overhead light.
+        float overhead=smoothstep(.12,.54,normalMatrix[1].z);
+        shade/=1.+max(0.,shade.r-.81)*(.23*(1.-soft)+.38*overhead);
         // At low magnification the boundary ring of the cut projects into
         // fewer pixels than the side of the neck. Integrate its overlap.
         float edge=smoothstep(.092,.119,-position.y-.34*position.z);
