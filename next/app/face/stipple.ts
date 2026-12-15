@@ -717,6 +717,9 @@ export function stipple(
         #ifdef SCALP
           float baseEdge=smoothstep(.094,.121,(-pos.y-.34*pos.z)*${tileWidth});
           level-=.58*baseEdge*packedDots;
+          // Recover the grain between projected samples as the cheek turns.
+          float exposed=smoothstep(.68,1.33,pos.z)*(1.-smoothstep(.32,1.,cover));
+          intensity*=1.+.14*exposed*wide*(1.-separated);
         #endif
         intensity*=1.-.31*packedDots;
         #ifdef STRAND_LIGHTING
