@@ -540,7 +540,14 @@ export function stipple(
         #ifdef EYES
           // The eye is viewed through the smoked lens. Preserve the dark
           // pupil while reflecting more of the key from the iris and sclera.
-          ink=max(vec3(.02),1.13*ink-.024);
+          // Use the cornea's own painted reflection. A second reflection
+          // from the frontal photograph would move independently of it.
+          cover=0.;
+          // The lower lid shades the exposed sclera when viewed from below.
+          float lidShade=smoothstep(.04,.36,-normalMatrix[1].z);
+          float catchlight=smoothstep(.55,.85,base.g);
+          ink=max(vec3(.02),base*1.06-.012)*(1.-.42*lidShade);
+          ink+=vec3(.12,.11,.085)*catchlight;
         #endif
         #ifdef BAND
           // A narrow recessed seam where the swivel enters the headband.
