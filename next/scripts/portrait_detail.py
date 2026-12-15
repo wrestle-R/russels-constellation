@@ -261,7 +261,7 @@ def curl_flow(positions, curl_sections, curl_spans):
             end = start + n * w
             center = positions[start:end].reshape(n, w, 3).mean(1)
             strand = unit(np.gradient(gaussian_filter1d(center, 0.6, axis=0), axis=0))
-            blend = rng.uniform(0.15, 0.44) if i < 5 else rng.uniform(0.4, 0.8)
+            blend = rng.uniform(0.34, 0.65) if i < 5 else rng.uniform(0.64, 0.91)
             guide = unit(tangent * (1 - blend) + strand * blend)
             weight = (
                 strength
