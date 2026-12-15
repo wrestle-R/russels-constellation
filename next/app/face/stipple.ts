@@ -792,7 +792,7 @@ export function stipple(
         colour*=1.+.76*recovery*headroom*detailGain;
         // Preserve a diffuse base between flecks when the grain grid
         // separates at close range on a standard-density display.
-        float backing=(1.-wide)*(.12+.025*closeUp)*(1.-cover);
+        float backing=((1.-wide)*.12+(.04+.085*wide)*closeUp)*(1.-cover);
         colour=max(colour,ink*backing);
         // Maintain the energy of the fine grains at high pixel density.
         colour*=1.-.022*wide*(1.-.8*packedDots);
