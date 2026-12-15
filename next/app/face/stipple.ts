@@ -585,7 +585,18 @@ export function stipple(
           weight=mix(.62,0.8,lens);
         }
         ink=tintLight(ink,tint,weight);
-        ink*=mix(vec3(1.),vec3(.96,.85,.76),frame);
+        #ifdef SCALP
+          // Separate the broad diffuse plane from the narrower key light.
+          float keyMask=keyArea(skinPoint);
+          float peakLight=smoothstep(.23,.50,ink.r);
+          ink+=keyMask*(vec3(.064,.071,.078)*peakLight-.013);
+          ink*=browLightGain(skinPoint);
+          float turnLight=smoothstep(.04,.55,abs(normalMatrix[0].z))*keyArea(skinPoint);
+          ink=tintLight(ink,vec3(1.,.86,.75),.38*turnLight);
+          ink=tintLight(ink,vec3(1.,.69,.46),.22*cheekPlane);
+        #endif
+        ink*=mix(vec3(1.),vec3(.89,.88,.87),frame*(1.-smoothstep(.19,.50,ink.r)));
+        ink=tintLight(ink,vec3(1.,.93,.86),frame*smoothstep(.17,.49,ink.r)*.64);
         gl_Position=projectionMatrix*eye;
       }`,
     fragmentShader: `
