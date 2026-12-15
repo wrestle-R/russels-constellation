@@ -201,6 +201,11 @@ export function createParticles(
         float sheen=keyArea(q)*isFace*(1.-glass);
         shade*=1.+.13*oblique*sheen*(smoothstep(.36,.75,shade.r)-.43);
         shade=tintLight(shade,vec3(1.,.91,.81),.29*sheen*glint);
+        float bridge=smoothstep(366.,429.,q.z)*(1.-smoothstep(21.,65.,abs(q.x-7.)));
+        shade=tintLight(shade,vec3(1.,.94,.87),.42*bridge*smoothstep(.49,.83,shade.r));
+        float forward=smoothstep(.86,.99,normalMatrix[2].z)*
+          (1.-smoothstep(.04,.28,abs(normalMatrix[1].z)));
+        shade*=1.+forward*sheen*vec3(.115,.069,.018)*(1.-smoothstep(.73,1.,shade.r));
         // At low magnification the boundary ring of the cut projects into
         // fewer pixels than the side of the neck. Integrate its overlap.
         float edge=smoothstep(.092,.119,-position.y-.34*position.z);
