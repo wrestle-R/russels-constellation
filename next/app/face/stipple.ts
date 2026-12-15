@@ -494,6 +494,13 @@ export function stipple(
           ink+=fringe*vec3(.067,.064,.061)*(.3+.7*streak);
           ink+=vec3(.094,.076,.057)*streak*width*shine;
           ink+=.047*fringe*streak*key*vec3(1.,.77,.54);
+          float frontLight=smoothstep(.78,.99,normalMatrix[2].z);
+          ink+=vec3(.056,.063,.07)*frontLight*fringe*streak*key;
+          float threadLight=max(frontLight,smoothstep(.34,.68,-normalMatrix[1].z));
+          float topLight=smoothstep(.02,.29,normalMatrix[1].z);
+          ink=max(vec3(.015),ink+threadLight*(ink-.18)*.22);
+          ink*=1.-topLight*(.065+.10*smoothstep(.18,.57,ink.r));
+          ink*=1.-.095*(1.-frontLight)*smoothstep(.28,.62,ink.r);
         #endif
         #ifdef SCALP
           // Carry the skin tone continuously into the underside. The plane of
