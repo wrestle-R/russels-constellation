@@ -825,7 +825,7 @@ export function stipple(
         #endif
         // Keep the inward bevel opaque. At the centre the smoked glass
         // transmits a little of the eye and skin rendered beneath it.
-        vec2 eyeOffset=vec2(abs(pos.x*220.-7.)-137.,pos.y*220.+35.)/vec2(86.,44.);
+        vec2 eyeOffset=vec2(abs(pos.x*220.-7.)-136.,pos.y*220.+35.)/vec2(86.,44.);
         float clearGlass=1.-smoothstep(.54,1.,length(eyeOffset));
         float transmission=lens*(.188+.071*clearGlass)*(1.-.68*cover)*smoothstep(.045,.31,abs(pos.x));
         gl_FragColor=vec4(mix(max(vec3(.054),colour),vec3(.063),cover),1.-transmission);
