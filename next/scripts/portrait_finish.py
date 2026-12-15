@@ -465,7 +465,15 @@ def locks(m, fill, curl_spans, amount=1.0, arrange=0.65):
         # Vary the height and pitch at which the ringlets break through the crown.
         arch = (0.65 + 0.35 * sin(phase)) * (0.83 + 0.17 * cos(7 * t + phase))
         bulk = coverage * (0.52 + 0.48 * lift) * arch
-        rise = amount * bulk * (5 + 10 * back)
+        # Group nearby locks into broad crests. Keep flyaway tips and
+        # the roots under the headband on their existing paths.
+        # Draw adjacent guides towards the same curved parting. Offset
+        # whole sections together to retain the cross-section of each fibre.
+        parting = guide[:, 0] / 31 + 1.4 * sin(guide[:, 2] / 54) + .5 * sin(guide[:, 1] / 39)
+        crest = 0.5 + 0.5 * cos(parting)
+        grouping = lift * clearance * weight
+        gather = -6.5 * grouping * sin(parting)
+        rise = amount * bulk * (5 + 10 * back) + grouping * (8 * crest - 4)
         wave = sin(9 * t + phase) * 3.2 + sin(4 * t + 0.7 * phase) * 2.7
         bright = sin(1.8 * pi * t + phase) ** 6
         warm = rng.uniform(0.8, 1.19)
@@ -486,6 +494,7 @@ def locks(m, fill, curl_spans, amount=1.0, arrange=0.65):
             bias = (side * shift[:, None] + radial * height[:, None]) * weight[:, None]
             motion = (bias - v) * (arrange * strength * coverage[:, None])
             motion += radial * rise[:, None]
+            motion[:, 0] += gather
             width = np.linalg.norm(offset, axis=2).mean(1)
             # Thicker grouped locks emerge out of a dark mass. Retain fine tips.
             thicken = 1.0 + amount * weight * (0.62 + 0.38 * inside) * (0.86 + 0.14 * lift) * (
