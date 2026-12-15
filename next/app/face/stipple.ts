@@ -821,7 +821,7 @@ export function stipple(
           colour=mix(colour,stipple,cut*.78);
         #endif
         #ifdef STRAND_LIGHTING
-          colour*=vec3(.941,.923,.906);
+          colour*=vec3(.941,.923,.906)*(.95+.055*smoothstep(.08,.31,value));
         #endif
         // Keep the inward bevel opaque. At the centre the smoked glass
         // transmits a little of the eye and skin rendered beneath it.
