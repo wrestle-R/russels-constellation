@@ -299,8 +299,10 @@ export async function mountPortrait(
   resize();
 
   let wheelIdle: number | undefined;
+  let remainder = 0;
   function freeze() {
     window.clearTimeout(wheelIdle);
+    remainder = 0;
     mode = "free";
     gateTarget.copy(gate);
     velocity = 0;
@@ -494,6 +496,11 @@ export async function mountPortrait(
       // 1.2 stops skips every sixth view. Keep trackpad fractions intact.
       const notches =
         e.deltaMode === 0 && e.deltaY % 120 === 0 ? e.deltaY / 120 : steps;
+      // A pause can settle the displayed pose before the trackpad finishes
+      // sending fractions. Carry the signed balance until a new pose
+      // is explicitly chosen, even across multi-notch events.
+      destination += remainder;
+      remainder = 0;
       destination += notches;
       window.clearTimeout(wheelIdle);
       // Let a trackpad glide freely, then settle between gestures.
@@ -501,7 +508,12 @@ export async function mountPortrait(
         wheelIdle = window.setTimeout(() => {
           // A negative half-notch must settle toward the previous stop
           // even if the interpolator has wrapped it into [0, tour.length).
-          destination = notches < 0 ? Math.ceil(destination - 0.5) : Math.floor(destination + 0.5);
+          const stop =
+            notches < 0
+              ? Math.ceil(destination - 0.5)
+              : Math.floor(destination + 0.5);
+          remainder = destination - stop;
+          destination = stop;
           last = performance.now();
           requestRender();
         }, 310);
