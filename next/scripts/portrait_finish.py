@@ -571,8 +571,16 @@ def neck(m, strength=1.0):
     # Carry the curvature of the neck wall into the underside.
     bevel = bell(index, -23, 11.0) * smooth(index, -1, -12)
     v += 0.64 * bevel[:, :, None] * (smooth_curve(v, 4, axis=0, mode="nearest") - v)
+    # Carry the wall farther below the jaw, including the closing pole.
+    extension = strength * smooth(index, -116, -26)
+    y -= 13.0 * extension
+    x += (x - 6.) * (.072 - .055 * back) * extension
+    # Recess the middle of the underside into the curved outer wall.
+    cup = smooth(index, -37, -1)
+    y += 12.0 * strength * cup
+    z += 5.0 * smooth(z, -95., 56.) * bell(index, -84, 23.) * strength
     ring[:] = v * 0.0002
-    p[-1, 1] -= strength * 0.0002 * 21.4
+    p[-1, 1] -= strength * 0.0002 * 22.4
     p[-1, 2] -= strength * 0.0002 * 3.0
 
 
