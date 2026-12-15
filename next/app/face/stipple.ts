@@ -474,7 +474,7 @@ export function stipple(
           float cascade=exp(-pow(abs(dot(T,K)-.043)/.105,2.));
           float lobe=satin*key*smoothstep(.08,.79,dot(N,H))
             +.85*edgeKey*cascade*smoothstep(.1,.79,dot(N,K));
-          ink+=vec3(1.,.917,.826)*0.166*taper*lobe*(1.-nape);
+          ink+=vec3(1.,.917,.826)*.235*taper*lobe*(1.-nape);
           // Softer, shared body of the lock beneath the narrow glints.
           float body=1.-smoothstep(.16,.43,ink.r);
           ink*=.871+.062*(1.-body);
