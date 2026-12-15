@@ -504,6 +504,8 @@ def locks(m, fill, curl_spans, amount=1.0, arrange=0.65):
             # Ease the lower edge of the locks into the side fade.
             fade = (1.0 - lift) * smooth(abs(guide[:, 0]), 176., 318.) * weight
             origin = path + motion - outward * (15.0 * fade[:, None])
+            if k < 3:
+                thicken *= 1 + grouping * (.06 * crest - .055)
             adjusted = offset * thicken[:, None, None]
             if k < 3:
                 breadth = np.einsum("ijk,ik->ij", offset, side)
