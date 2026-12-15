@@ -114,7 +114,10 @@ export async function mountPortrait(
       // Critically damped travel in view units. Consecutive wheel events
       // keep their momentum. Interpolate adjacent rotations across the seam.
       const error = cursor - destination;
-      const rate = 21 / Math.sqrt(Math.max(1, Math.abs(error) * 1.6));
+      const remaining = Math.abs(error);
+      // Bound the time needed to catch up after a long wheel burst.
+      const rate =
+        34 - 12 * THREE.MathUtils.smoothstep(remaining, 0.05, 0.5);
       const decay = Math.exp(-rate * dt);
       const change = (velocity + rate * error) * dt;
       cursor = destination + (error + change) * decay;
