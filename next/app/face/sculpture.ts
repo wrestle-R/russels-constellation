@@ -518,7 +518,7 @@ export async function mountPortrait(
           destination = stop;
           last = performance.now();
           requestRender();
-        }, 310);
+        }, 185);
       }
       requestRender();
     }
