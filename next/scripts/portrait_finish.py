@@ -524,7 +524,7 @@ def locks(m, fill, curl_spans, amount=1.0, arrange=0.65):
             body = (sheen + 0.114 * glow) * value
             body *= 1 + grouping * (.29 * crest - .14)
             shared = body[:, None] * np.array([1.0, 0.918, 0.853])
-            silk = 0.74 if k < 5 else 0.58
+            silk = 0.63 if k < 5 else 0.42
             tone = old * (1 - silk) + shared[:, None] * silk
             curve[:] = np.minimum(1, tone) ** 2.2
             sh[start:end] = (
