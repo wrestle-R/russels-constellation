@@ -488,7 +488,10 @@ export function stipple(
           // Split broad crests into a dim body and narrow travelling glints.
           ink*=.74*vec3(1.,.954,.884);
           ink*=1.-.12*smoothstep(.042,.077,position.z)*smoothstep(.12,.37,ink.r);
-          ink=max(vec3(.015),ink*1.14-.024);
+          // Deepen the valleys between locks without dimming fine strands.
+          float relief=smoothstep(.015,.073,position.y)*(1.-.55*fringe);
+          ink=max(vec3(.015),ink*(1.25+.49*relief)-(.041+.076*relief));
+          ink+=fringe*vec3(.067,.064,.061)*(.3+.7*streak);
           ink+=vec3(.094,.076,.057)*streak*width*shine;
           ink+=.047*fringe*streak*key*vec3(1.,.77,.54);
         #endif
