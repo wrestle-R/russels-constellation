@@ -125,7 +125,7 @@ export async function mountPortrait(
       if (
         instant ||
         error * (cursor - destination) <= 0 ||
-        (Math.abs(cursor - destination) < 0.001 && Math.abs(velocity) < 0.02)
+        (Math.abs(cursor - destination) < 0.005 && Math.abs(velocity) < 0.1)
       ) {
         cursor = destination = wrap(destination);
         velocity = 0;
