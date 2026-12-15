@@ -189,6 +189,12 @@ export function createParticles(
         shade*=1.-(.43*isFace+.41*farSide)*(shoulder*shoulder)/(shade.r+.001);
         float bronze=isFace*smoothstep(.12,.36,shade.r)*(1.-smoothstep(.44,.72,shade.r));
         shade*=1.+bronze*vec3(.061,.032,-.012);
+        float key=keyArea(q)*isFace*(1.-glass)*smoothstep(.25,.68,shade.r);
+        // Recover light lost to small sprite footprints on standard DPI.
+        float fill=(1.-soft)*(1.-subpixel)*(1.-overlap);
+        shade*=1.+.052*fill*isFace*(1.-glass)*(1.-glint);
+        shade+=key*vec3(.073,.079,.081)*(1.+.5*fill)*(1.-smoothstep(.93,1.12,shade.r));
+        shade*=mix(1.,browLightGain(q),1.-smoothstep(.76,1.,shade.r));
         // At low magnification the boundary ring of the cut projects into
         // fewer pixels than the side of the neck. Integrate its overlap.
         float edge=smoothstep(.092,.119,-position.y-.34*position.z);
