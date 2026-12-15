@@ -117,7 +117,7 @@ export function createParticles(
         float value=dot(pigment.rgb,vec3(.2126,.7152,.0722));
         float keep=step(pigment.a,.85+max(0.,value-.45)*.18);
         opacity=keep*contribution(n,N,v,position).y;
-        opacity*=1.-.24*eyeWindow(position/.0002);
+        opacity*=1.-.94*eyeWindow(position/.0002);
         gl_Position=projectionMatrix*eye;
         if(opacity<.001){gl_Position.z=2.*gl_Position.w;gl_PointSize=1.;return;}
         // A fraction of a millimetre of depth bias lets the dot's edge
