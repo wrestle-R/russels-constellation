@@ -585,7 +585,7 @@ def eye(sign):
             tint,
             1 - (0.30 if not i else 0.05) * exp(-(((h - 0.55) / 0.11) ** 2)) + 0.04 * noise(x, y, z, 6),
         )
-        tint = rgb(tint, 0.84 if i == 0 else 1.035)
+        tint = rgb(tint, 0.84 if i == 0 else 0.91)
         ambient = 1 - 0.28 * exp(-(((abs(x) - 142) / 117) ** 2) - ((y - 620) / 82) ** 2)
         ambient *= 1 - 0.24 * exp(-(((abs(x) - 137) / 101) ** 4) - ((y - 614) / 41) ** 2)
         tint = mix(tint, rgb([213, 146, 111], ambient), smooth(h, 0.15, 0.79))
