@@ -179,7 +179,7 @@ export function createParticles(
         // A little extra coverage for the bright centres at high DPI
         // avoids turning the highlights into isolated single pixels.
         opacity*=1.+.048*soft;
-        vec3 peak=vec3(1.,.832,.65);
+        vec3 peak=vec3(1.,.81,.62);
         shade=mix(shade,min(shade,peak),glint);
         // Compress the high end as a unit so clipping doesn't wash out the tint.
         float shoulder=max(0.,shade.r-.67);
