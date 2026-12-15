@@ -11,6 +11,22 @@ export const pigmentShader = `
         vec2 d=vec2(abs(p.x-7.)-136.,p.y+35.)/vec2(86.,44.);
         return (1.-smoothstep(.54,1.,length(d)))*smoothstep(256.,328.,p.z);
       }
+      // Limit the key light to the brow and nose, away from the frame.
+      float keyArea(vec3 p) {
+        float brow=smoothstep(54.,122.,p.y)*(1.-smoothstep(212.,285.,p.y));
+        float nose=(1.-smoothstep(32.,78.,abs(p.x-7.)))*smoothstep(357.,425.,p.z);
+        return max(brow*smoothstep(120.,282.,p.z),nose);
+      }
+      float browLightGain(vec3 p) {
+        float brow=smoothstep(48.,124.,p.y)*(1.-smoothstep(212.,286.,p.y));
+        float facing=smoothstep(128.,280.,p.z)*(1.-smoothstep(145.,258.,abs(p.x)));
+        // The brow faces the softbox at level pitch and falls into
+        // the shadow of the hair when the head tilts forward.
+        float pitch=normalMatrix[1].z;
+        float key=.138-.24*smoothstep(.014,.29,pitch);
+        key-=.125*smoothstep(.10,.46,-pitch);
+        return 1.+key*brow*facing;
+      }
       vec3 tintAt(vec3 p) {
         float neck=smoothstep(334.,485.,-p.y);
         float nose=smoothstep(344.,448.,p.z)*(1.-smoothstep(162.,246.,-p.y));
