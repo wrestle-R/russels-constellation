@@ -476,6 +476,7 @@ def locks(m, fill, curl_spans, amount=1.0, arrange=0.65):
         rise = amount * bulk * (5 + 10 * back) + grouping * (8 * crest - 4)
         wave = sin(9 * t + phase) * 3.2 + sin(4 * t + 0.7 * phase) * 2.7
         bright = sin(1.8 * pi * t + phase) ** 6
+        bright = bright * (1 - .16 * grouping) + .16 * grouping * crest**2
         warm = rng.uniform(0.8, 1.19)
         for k, (sides, radius) in enumerate(
             zip([5] * 5 + [4] * 4, [17, 11, 7, 4, 2.15, 2.7, 1.56, 1.75, 1.28])
