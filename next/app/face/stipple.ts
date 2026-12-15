@@ -530,7 +530,7 @@ export function stipple(
           float underside=cap*floorFill;
           vec2 radius=vec2((p.x-6.)/270.,(p.z+139.)/220.);
           float hollow=1.-smoothstep(.04,.94,dot(radius,radius));
-          float reflectedLight=.172-.025*hollow+.031*(1.-roll)+.018*dot(N,L);
+          float reflectedLight=.385-.048*hollow+.041*(1.-roll)+.038*dot(N,L);
           ink=mix(ink,reflectedLight*vec3(1.,.723,.56),underside*(.62+.26*roll));
           // Contact shadow in the hollow under the jaw.
           float throatLine=exp(-pow(abs(p.y+451.+.0022*(p.x-7.)*(p.x-7.))/80.,2.));
