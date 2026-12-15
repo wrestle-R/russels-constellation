@@ -543,7 +543,7 @@ def eye(sign):
     # Centre both irises on the lid openings. Keep a single light source
     # in world space, with the same catchlight offset in both eyes.
     iris_x = sign * 136
-    iris_y = 620 + 1.6 * sign
+    iris_y = 619
     dx, dy = x - iris_x, y - iris_y
     radius = np.hypot(dx, dy)
     # Around each iris, use the same forward-facing corneal curvature.
