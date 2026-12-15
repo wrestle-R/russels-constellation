@@ -195,6 +195,12 @@ export function createParticles(
         shade*=1.+.052*fill*isFace*(1.-glass)*(1.-glint);
         shade+=key*vec3(.073,.079,.081)*(1.+.5*fill)*(1.-smoothstep(.93,1.12,shade.r));
         shade*=mix(1.,browLightGain(q),1.-smoothstep(.76,1.,shade.r));
+        // Foreshortening brings adjacent samples closer. Keep the brighter
+        // key-light samples distinct from their diffuse neighbours.
+        float oblique=smoothstep(.04,.55,abs(normalMatrix[0].z));
+        float sheen=keyArea(q)*isFace*(1.-glass);
+        shade*=1.+.13*oblique*sheen*(smoothstep(.36,.75,shade.r)-.43);
+        shade=tintLight(shade,vec3(1.,.91,.81),.29*sheen*glint);
         // At low magnification the boundary ring of the cut projects into
         // fewer pixels than the side of the neck. Integrate its overlap.
         float edge=smoothstep(.092,.119,-position.y-.34*position.z);
