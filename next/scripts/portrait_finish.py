@@ -599,12 +599,12 @@ def sweep(m, fill, strength=0.84):
             # Round the acetate seat over the nose.
             wing[:-2] += (13.0 * np.maximum(0, -cos(angles)) ** 1.6 * saddle).ravel()
         if key == "Frames":
-            # Broaden the return behind the rim while keeping a rolled edge.
+            # Keep the return close to the front lip at oblique angles.
             rim = p.reshape(2, 22, 162, 3)
             z0 = rim[:, :, :, 2].mean(1, keepdims=True) / 0.0002
             back = smooth(z0 - rim[:, :, :, 2] / 0.0002, -5.0, 14.0)
             edge = smooth(radius, 154.0, 303.0) * smooth(y, -46.0, 48.0)
-            wing += back.ravel() * (4.0 + 18.0 * edge)
+            wing += back.ravel() * (1.5 + 6.0 * edge)
         change = -strength * wing
         p[:, :2] *= 1.0 - change[:, None] / (13500 - z[:, None])
         p[:, 2] += change * 0.0002
