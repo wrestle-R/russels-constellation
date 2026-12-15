@@ -255,7 +255,7 @@ def curl_flow(positions, curl_sections, curl_spans):
         shine = tint * (0.32 + 0.68 * depth) * sin(t * pi) ** 0.52
         start = span.start
         for i, strength in enumerate(
-            [0.44, 0.67, 0.63, 0.74, 0.78, 0.89, 0.84, 0.76, 0.96]
+            [0.31, 0.56, 0.61, 0.76, 0.83, 0.96, 0.90, 0.82, 1.0]
         ):
             n, w = next(sections)
             end = start + n * w
