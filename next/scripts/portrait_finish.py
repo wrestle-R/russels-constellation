@@ -522,6 +522,7 @@ def locks(m, fill, curl_spans, amount=1.0, arrange=0.65):
             glow = (0.125 + 0.64 * peak + 0.31 * bright) * weight
             value = [0.96, 1.04, 1.12, 1.12, 1.0, 1.05, 0.86, 0.88, 0.96][k]
             body = (sheen + 0.114 * glow) * value
+            body *= 1 + grouping * (.29 * crest - .14)
             shared = body[:, None] * np.array([1.0, 0.918, 0.853])
             silk = 0.74 if k < 5 else 0.58
             tone = old * (1 - silk) + shared[:, None] * silk
