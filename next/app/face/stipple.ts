@@ -778,7 +778,7 @@ export function stipple(
           float midtone=smoothstep(.09,.29,colour.r)*(1.-smoothstep(.38,.64,colour.r));
           colour*=1.+front*midtone*vec3(.052,.023,-.013);
           colour/=1.+(.68+.2*closeUp)*front*highlight*highlight;
-          colour.gb*=1.-front*warmth*vec2(.023+.021*closeUp,.067+.016*closeUp);
+          colour.gb*=1.-front*warmth*vec2(.012+.021*closeUp,.033+.016*closeUp);
           colour=mix(colour,min(colour,vec3(1.,.844,.702)),warmth);
         #endif
         // Preserve a diffuse base between flecks when the grain grid
