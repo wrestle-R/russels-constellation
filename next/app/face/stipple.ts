@@ -535,7 +535,7 @@ export function stipple(
           // Contact shadow in the hollow under the jaw.
           float throatLine=exp(-pow(abs(p.y+451.+.0022*(p.x-7.)*(p.x-7.))/80.,2.));
           float shadow=throatLine*smoothstep(-95.,113.,p.z)*(1.-smoothstep(255.,338.,p.z));
-          ink*=1.-.147*shadow;
+          ink*=1.-.074*shadow;
         #endif
         #ifdef EYES
           // The eye is viewed through the smoked lens. Preserve the dark
