@@ -554,8 +554,8 @@ def eye(sign):
     z += (dome - z) * front * margin * smooth(radius, 43, 18)
     # Limbal ring and radial iris fibers, darkened by the upper lid.
     c = rgb(
-        [169, 138, 113],
-        0.81 - 0.42 * t**2 - 0.34 * exp(-(((y - upper) / 11) ** 2)) - 0.11 * exp(-(((y - lower) / 5) ** 2)),
+        [144, 117, 98],
+        0.81 - 0.42 * t**2 - 0.34 * exp(-(((y - upper) / 11) ** 2)) - 0.23 * exp(-(((y - lower) / 7) ** 2)),
     )
     theta = np.arctan2(dy, dx * sign)
     iris = rgb(
