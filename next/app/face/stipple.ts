@@ -322,7 +322,7 @@ export function stipple(
         #ifdef SURFACE_SAMPLES
           vec2 factor=contribution(normal,normalMatrix*normal,V,position);
           float opticalWindow=lens*eyeWindow(position/.0002);
-          cover=_pigment.a*factor.x*(1.-.24*opticalWindow);
+          cover=_pigment.a*factor.x*(1.-.94*opticalWindow);
           vec3 albedo=min(vec3(1.08,1.015,.99),pow(_pigment.rgb,vec3(.92))*1.30)*vec3(.39,.36,.33)+vec3(.021);
           vec3 lamp=normalize(vec3(-.5,.85,.65));
           float dome=max(0.,dot(N,lamp))-max(0.,dot(normal,lamp));
