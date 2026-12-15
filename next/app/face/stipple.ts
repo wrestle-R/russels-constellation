@@ -781,6 +781,15 @@ export function stipple(
           colour.gb*=1.-front*warmth*vec2(.012+.021*closeUp,.033+.016*closeUp);
           colour=mix(colour,min(colour,vec3(1.,.844,.702)),warmth);
         #endif
+        // At one device pixel per CSS pixel the texture filter averages
+        // neighbouring flecks. Increase their separation about the local
+        // diffuse level without moving the centres or changing mip levels.
+        float recovery=(1.-wide)*smoothstep(1.35,2.85,density*2.6/size);
+        float pivot=max(.12,dot(ink,vec3(.299,.587,.114)));
+        float value=dot(colour,vec3(.299,.587,.114));
+        float headroom=1.-smoothstep(.54,.82,value);
+        float detailGain=clamp((value-pivot)/max(.08,value),-.85,.65);
+        colour*=1.+.76*recovery*headroom*detailGain;
         // Preserve a diffuse base between flecks when the grain grid
         // separates at close range on a standard-density display.
         float backing=(1.-wide)*(.12+.025*closeUp)*(1.-cover);
