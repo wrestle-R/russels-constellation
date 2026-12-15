@@ -502,6 +502,8 @@ export async function mountPortrait(
       destination += remainder;
       remainder = 0;
       destination += notches;
+      if (Math.abs(destination - Math.round(destination)) < 1e-7)
+        destination = Math.round(destination);
       window.clearTimeout(wheelIdle);
       // Let a trackpad glide freely, then settle between gestures.
       if (!Number.isInteger(destination)) {
