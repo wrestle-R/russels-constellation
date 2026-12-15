@@ -827,7 +827,14 @@ export function stipple(
         // transmits a little of the eye and skin rendered beneath it.
         vec2 eyeOffset=vec2(abs(pos.x*220.-7.)-136.,pos.y*220.+35.)/vec2(86.,44.);
         float clearGlass=1.-smoothstep(.54,1.,length(eyeOffset));
-        float transmission=lens*(.188+.071*clearGlass)*(1.-.68*cover)*smoothstep(.045,.31,abs(pos.x));
+        // Keep the amber edges dense, with less stipple over the pupils.
+        vec3 smoke=vec3(.102,.079,.048)+ink*.065;
+        colour=mix(colour,smoke,lens*(.38+.54*clearGlass));
+        float transmission=lens*(.16+.29*clearGlass)*(1.-.55*cover)*smoothstep(.045,.31,abs(pos.x));
+        #ifdef EYES
+          // Keep an unbroken iris and one highlight behind the lens.
+          colour=mix(colour,ink,.68+.32*smoothstep(.48,.78,ink.g));
+        #endif
         gl_FragColor=vec4(mix(max(vec3(.054),colour),vec3(.063),cover),1.-transmission);
       }`,
   });
