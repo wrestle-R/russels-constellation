@@ -528,7 +528,7 @@ def eye(sign):
         line = 623 - 3 * t + 1.4 * cos(pi * t)
         arc = np.maximum(0, 1 - t * t) ** 0.74
         upper = line - 22 * arc * (1 - 0.20 * t)
-        lower = line + 15 * arc * (1 + 0.10 * t)
+        lower = line + 12 * arc * (1 + 0.10 * t)
         return x, upper, lower
 
     def cornea(t, y):
