@@ -1419,4 +1419,8 @@ finish_geometry(meshes, fill, curl_spans)
 # Retrace every point on the finished mesh without flattening the new profiles.
 surface = surface_samples(meshes, source_rgba, curl_sections, fit=False)
 fill = relight_surface(meshes, fill, surface, export, recalibrate, stage="finish", captures=args.finish_frames)
+# The two corneas share one light source. Preserve the authored iris and
+# reflection rather than fitting asymmetric highlights from the spectacles.
+eye_rgb = np.vstack([chunk[2] for chunk in parts["Eyes"]]) / 255.0
+meshes["Eyes"][2][:] = np.clip(eye_rgb, 0, 1) ** 2.2
 export(meshes, DATA / "portrait.glb", fill, surface)
