@@ -193,13 +193,15 @@ export async function mountPortrait(
       }
       frameCamera();
     }
-    // A fractional scroll stays continuous, but do not label the pose
-    // as the next stop before the wheel has covered a full interval.
-    const stop = Math.round(cursor);
+    // The last fraction of a degree still moves the visible dots. Only
+    // report a stop when the exact camera and rotation have been applied.
+    const aligned = mode === "free" && !playing && !moving
+      ? stops.findIndex((stop) => stop.angleTo(portrait.quaternion) < 0.0004)
+      : -1;
     const id =
-      mode === "free" || Math.abs(cursor - stop) > 0.015
-        ? null
-        : tour[wrap(stop)];
+      mode === "tour" && cursor === destination && Number.isInteger(cursor)
+        ? tour[wrap(cursor)]
+        : tour[aligned] ?? null;
     if (shown !== id) {
       shown = id;
       onView(id);
