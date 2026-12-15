@@ -681,6 +681,8 @@ export function stipple(
         float separated=smoothstep(1.,1.2,2.6*density/size);
         float gain=mix(1.55,.22,separated);
         dotMask *= 1.+mix(gain+1.07*(1.-separated),2.12-.94*separated,wide)*overlap;
+        // Restore the grain variance lost in the blend between the two layers.
+        dotMask *= 1.+.32*overlap*(1.-separated);
         float level=.919+.026*wide-mix(.86,.07,separated)*overlap*(1.-wide);
         // A wider, softer footprint at native size. Restore the finer
         // pattern at inspection distance rather than enlarging the gaps.
