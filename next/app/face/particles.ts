@@ -181,6 +181,9 @@ export function createParticles(
         opacity*=1.+.048*soft;
         vec3 peak=vec3(1.,.81,.62);
         shade=mix(shade,min(shade,peak),glint);
+        // Match the tint of the bright source samples to the exposed
+        // surface without changing their luminance as the head turns.
+        shade=tintLight(shade,vec3(1.,.81,.66),.38*glint*(1.-glass));
         // Compress the high end as a unit so clipping doesn't wash out the tint.
         float shoulder=max(0.,shade.r-.67);
         shade*=1.-(.43*isFace+.41*farSide)*(shoulder*shoulder)/(shade.r+.001);
