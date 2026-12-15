@@ -575,7 +575,7 @@ export function stipple(
           weight=.69*mix(.65,1.,smoothstep(.08,.22,ink.r));
         #endif
         #ifdef STRAND_LIGHTING
-          tint=vec3(1.,.898,.802);
+          tint=vec3(1.,.923,.871);
           weight=0.71;
         #endif
         if(audio>0. || frame>0. || lens>0.){
