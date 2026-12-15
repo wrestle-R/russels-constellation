@@ -525,7 +525,7 @@ def eye(sign):
     # margin, then falls back to the socket independently of the glasses.
     def rims(t):
         x = sign * (136 + 63 * t)
-        line = 623 - 3 * t + 1.6 * sign + 1.4 * cos(pi * t)
+        line = 623 - 3 * t + 1.4 * cos(pi * t)
         arc = np.maximum(0, 1 - t * t) ** 0.74
         upper = line - 22 * arc * (1 - 0.20 * t)
         lower = line + 15 * arc * (1 + 0.10 * t)
