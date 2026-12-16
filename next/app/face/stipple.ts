@@ -175,6 +175,9 @@ export function stipple(
       #ifdef AMBER_LENS
         varying float frontalLight;
       #endif
+      #if defined(SCALP) && defined(SURFACE_SAMPLES)
+        varying vec3 sourceLight;
+      #endif
       #ifdef STUDIO_FILL
         attribute vec4 _fill, _bounce;
       #endif
@@ -332,6 +335,14 @@ export function stipple(
           vec2 factor=contribution(normal,normalMatrix*normal,V,position);
           float opticalWindow=lens*eyeWindow(position/.0002);
           cover=_pigment.a*factor.x*(1.-.94*opticalWindow);
+          #ifdef SCALP
+            // The fitted photo already contains the broad light falling
+            // across the face. Preserve that variation between the dots.
+            float sourceY=dot(_pigment.rgb,vec3(.299,.587,.114));
+            float lit=smoothstep(.18,.73,sourceY);
+            vec3 sourceTint=_pigment.rgb/max(.18,sourceY);
+            sourceLight=lit*mix(sourceTint,vec3(1.),.22+.45*lit);
+          #endif
           vec3 albedo=min(vec3(1.08,1.015,.99),pow(_pigment.rgb,vec3(.92))*1.30)*vec3(.39,.36,.33)+vec3(.021);
           vec3 lamp=normalize(vec3(-.5,.85,.65));
           float dome=max(0.,dot(N,lamp))-max(0.,dot(normal,lamp));
@@ -655,6 +666,9 @@ export function stipple(
       #ifdef AMBER_LENS
         varying float frontalLight;
       #endif
+      #if defined(SCALP) && defined(SURFACE_SAMPLES)
+        varying vec3 sourceLight;
+      #endif
       uniform sampler2D tile;
       uniform float grain, size, density, frame, lens, audio;
       uniform vec3 layers;
@@ -950,6 +964,13 @@ export function stipple(
             (1.-smoothstep(107.,175.,abs(q.x-7.)))*smoothstep(282.,363.,q.z);
           float diffuseFloor=cover*max(cheekTone,mouthTone)*smoothstep(.06,.40,ink.r);
           gl_FragColor.rgb+=vec3(.108,.078,.063)*diffuseFloor;
+          #ifdef SURFACE_SAMPLES
+            // Fade with projected coverage so the sculpt's lighting takes
+            // over in profile. Leave the beard and hairline in shadow.
+            float faceLight=smoothstep(191.,327.,q.z)*smoothstep(-359.,-274.,q.y)
+              *(1.-smoothstep(216.,306.,q.y));
+            gl_FragColor.rgb+=.17*cover*faceLight*sourceLight;
+          #endif
           gl_FragColor.rgb=finishSkin(gl_FragColor.rgb,q);
         #endif
         ${pass === "constant" ? "gl_FragColor.rgb=vec3(.063);" : ""}
