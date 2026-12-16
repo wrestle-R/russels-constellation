@@ -1,5 +1,5 @@
 import type { DiagnosticPass } from "./particles";
-import { coverageShader, pigmentShader, skinResponse } from "./particles";
+import { coverageShader, pigmentShader, pointShare, skinResponse } from "./particles";
 import * as THREE from "three";
 
 const side = 64;
@@ -341,7 +341,7 @@ export function stipple(
             float sourceY=dot(_pigment.rgb,vec3(.299,.587,.114));
             float lit=smoothstep(.18,.73,sourceY);
             vec3 sourceTint=_pigment.rgb/max(.18,sourceY);
-            sourceLight=lit*mix(sourceTint,vec3(1.),.22+.45*lit);
+            sourceLight=_pigment.a*lit*mix(sourceTint,vec3(1.),.22+.45*lit);
           #endif
           vec3 albedo=min(vec3(1.08,1.015,.99),pow(_pigment.rgb,vec3(.92))*1.30)*vec3(.39,.36,.33)+vec3(.021);
           vec3 lamp=normalize(vec3(-.5,.85,.65));
@@ -361,6 +361,9 @@ export function stipple(
           cover=cover*.55/(1.-cover*.45);
           float overlap=clamp(size/(density*2.6)-1.,0.,1.1);
           cover+=.22*overlap*cover*(1.-cover);
+          // Only displace the fraction of surface grain carried by the
+          // point layer. Keep the calibrated lens coating independent.
+          if(lens==0. && frame==0.) cover*=${pointShare};
         #endif
         // Fine relief belongs to the surface. Keep the crease and the
         // nostril openings defined even where the 2D rays are oblique.
@@ -743,6 +746,7 @@ export function stipple(
         // turning through the first degrees and at high pixel density.
         float wide=smoothstep(1.6,2.6,size);
         float overlap=cover*(1.-cover);
+        if(lens==0. && frame==0.) overlap*=${pointShare};
         // As zoom separates the source points the fine grains become
         // visible in their own right and need less contrast compensation.
         float separated=smoothstep(1.,1.2,2.6*density/size);
@@ -951,7 +955,7 @@ export function stipple(
           float throatTone=smoothstep(340.,470.,-q.y)*smoothstep(-275.,-65.,q.z)*
             (1.-smoothstep(164.,302.,q.z));
           float uncovered=1.-smoothstep(.08,.58,cover);
-          float balance=(.22*skinBand+.17*cheekTone+.20*throatTone)*uncovered;
+          float balance=(.30*skinBand+.10*cheekTone+.20*throatTone)*uncovered;
           if(balance>0.) {
             vec4 linearSkin=sRGBTransferEOTF(min(vec4(1.),gl_FragColor));
             float skinY=dot(linearSkin.rgb,vec3(.2126,.7152,.0722));
@@ -962,14 +966,14 @@ export function stipple(
           // Follow the lip shading so the closed mouth keeps its dark seam.
           float mouthTone=smoothstep(213.,266.,-q.y)*(1.-smoothstep(308.,358.,-q.y))*
             (1.-smoothstep(107.,175.,abs(q.x-7.)))*smoothstep(282.,363.,q.z);
-          float diffuseFloor=cover*max(cheekTone,mouthTone)*smoothstep(.06,.40,ink.r);
+          float diffuseFloor=(.30+.70*cover)*max(cheekTone,mouthTone)*smoothstep(.06,.40,ink.r);
           gl_FragColor.rgb+=vec3(.108,.078,.063)*diffuseFloor;
           #ifdef SURFACE_SAMPLES
-            // Fade with projected coverage so the sculpt's lighting takes
-            // over in profile. Leave the beard and hairline in shadow.
+            // The fitted diffuse light belongs to the surface. Changing
+            // point coverage during a turn must not switch it off.
             float faceLight=smoothstep(191.,327.,q.z)*smoothstep(-359.,-274.,q.y)
               *(1.-smoothstep(216.,306.,q.y));
-            gl_FragColor.rgb+=.17*cover*faceLight*sourceLight;
+            gl_FragColor.rgb+=.055*faceLight*sourceLight;
           #endif
           gl_FragColor.rgb=finishSkin(gl_FragColor.rgb,q);
         #endif

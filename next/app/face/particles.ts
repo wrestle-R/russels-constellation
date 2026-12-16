@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 export const portraitDistance = 2.7;
+export const pointShare = 0.22;
 
 // Both the frontal point samples and the grains on the rigid surface use
 // the same diffuse colour at a given position. Keep luminance independent
@@ -242,6 +243,11 @@ export function createParticles(
         // fewer pixels than the side of the neck. Integrate its overlap.
         float edge=smoothstep(.092,.119,-position.y-.34*position.z);
         opacity*=1.-.36*edge*max(overlap,subpixel);
+        // The surface supplies the same grain head-on and in profile.
+        // Preserve the fine reflections on the frames and amber coating.
+        float rim=(1.-smoothstep(120.,154.,abs(q.y+34.)))*
+          smoothstep(252.,324.,q.z)*(1.-smoothstep(305.,345.,abs(q.x-7.)));
+        opacity*=mix(${pointShare},1.,rim*(1.-smoothstep(419.,448.,q.z)));
         shade=finishSkin(shade,q);
         ${pass === "constant" ? "shade=vec3(1.);" : pass === "unlit" ? "shade=pigment.rgb;" : ""}
       }`,
