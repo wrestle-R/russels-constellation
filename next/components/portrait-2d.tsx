@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { createPortraitAudio } from "../lib/portrait-audio";
+import { dotCoverage, portraitDetail } from "../lib/portrait-detail";
 import { createPortraitHover } from "../lib/portrait-hover";
 import { stepHeadphones } from "../lib/portrait-motion";
 import {
@@ -203,7 +204,6 @@ export default function Portrait2D({
         antialias: false,
         powerPreference: "low-power",
       });
-      renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
       renderer.setClearColor(0, 0);
       renderer.domElement.setAttribute(
         "aria-label",
@@ -222,6 +222,13 @@ export default function Portrait2D({
       geometry.setAttribute(
         "aColor",
         new THREE.Float32BufferAttribute(colors, 3),
+      );
+      geometry.setAttribute(
+        "detailGain",
+        new THREE.BufferAttribute(
+          portraitDetail(positions, colors, source.width, source.height),
+          1,
+        ),
       );
       geometry.setAttribute(
         "wordPosition",
@@ -306,11 +313,11 @@ export default function Portrait2D({
         depthTest: false,
         depthWrite: false,
         uniforms,
-        vertexShader: `attribute vec3 aColor, wordPosition, gearPiece; attribute float seed; attribute vec4 tongueColor, bareColor; attribute float headphoneMask, gearMask;
+        vertexShader: `attribute vec3 aColor, wordPosition, gearPiece; attribute float seed, detailGain; attribute vec4 tongueColor, bareColor; attribute float headphoneMask, gearMask;
           uniform float time, amount, motion, pointSize, hover, density, tongue, bare, gearLayer;
           uniform sampler2D hoverMask; uniform float portraitAspect;
           uniform vec2 pointer,fieldExtent; uniform vec3 profile, ripple;
-          varying vec3 color; varying float glow, keep, opacity;
+          varying vec3 color; varying float glow, keep, opacity, diameter;
           ${choreographyShader}
           void main(){
             vec3 p=position; vec2 delta=p.xy-pointer; float d=length(delta);
@@ -362,8 +369,9 @@ export default function Portrait2D({
             }
             else opacity*=1.-arrival;
             glow=amount*(.35+.35*sin(p.y*12.-time*1.8+seed*2.)) + ring*.25;
-            color=mix(aColor,bareColor.rgb,max(headset,gearMask));
-            if(gearLayer>.5) color=mix(aColor,vec3(.018),smoothstep(.45,.98,pieceProgress));
+            vec3 pigment=aColor*detailGain;
+            color=mix(pigment,bareColor.rgb,max(headset,gearMask));
+            if(gearLayer>.5) color=mix(pigment,vec3(.018),smoothstep(.45,.98,pieceProgress));
             color=mix(color,vec3(.10,.035,.03),opening*tongue*.35);
             color=mix(color,vec3(.89,.88,.86),smoothstep(.65,1.,arrival));
             glow+=energy*.12;
@@ -371,12 +379,14 @@ export default function Portrait2D({
 
             if(gearLayer<.5) opacity*=1.-texture2D(hoverMask,vec2(position.x/portraitAspect+.5,position.y+.5)).a;
             gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
-            gl_PointSize=mix(pointSize*(.85+seed*.25+near*.12),wordPointSize*(1.+energy*1.5+satellite*arrival*.3),max(arrival,energy)) *keep;
+            diameter=mix(pointSize*(.85+seed*.25+near*.12),wordPointSize*(1.+energy*1.5+satellite*arrival*.3),max(arrival,energy))*keep;
+            gl_PointSize=max(2.,diameter);
           }`,
         fragmentShader: `uniform vec3 accent; uniform float trail;
           varying vec3 color; varying float glow, keep, opacity;
-          void main(){if(keep<.5)discard;float r=length(gl_PointCoord-.5)*2.;if(r>1.)discard;
-            float alpha=1.-smoothstep(.3,.92,r);
+          ${dotCoverage}
+          void main(){if(keep<.5)discard;
+            float alpha=coverage();
             vec3 c=mix(pow(color,vec3(.9))*1.3,accent*(.5+length(color)*.45),clamp(glow*.6,0.,.65));
             gl_FragColor=vec4(c,alpha*opacity*mix(1.,.18,trail));}`,
       });
@@ -488,17 +498,19 @@ export default function Portrait2D({
           wordPointer: uniforms.wordPointer,
           motion: uniforms.motion,
         },
-        vertexShader: `attribute vec3 aColor,wordPosition; attribute float seed; uniform float tongue,pointSize,motion; varying vec3 color; varying float keep;
+        vertexShader: `attribute vec3 aColor,wordPosition; attribute float seed; uniform float tongue,pointSize,motion; varying vec3 color; varying float keep, diameter;
           ${choreographyShader}
           void main(){vec3 p=position;p.x*=mix(.75,1.,tongue);p.y=-.216+(position.y+.216)*tongue;
           p=choreograph(p,wordPosition,seed);
           color=mix(aColor,vec3(.88,.92,.89),landing*.9);
           keep=step(seed,.85)*(1.-landing);
           gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
-          gl_PointSize=mix(pointSize*(.85+seed*.25),wordPointSize*(1.+energy*1.5),max(landing,energy))*keep;}`,
+          diameter=mix(pointSize*(.85+seed*.25),wordPointSize*(1.+energy*1.5),max(landing,energy))*keep;
+          gl_PointSize=max(2.,diameter);}`,
         fragmentShader: `uniform float tongue;varying vec3 color;varying float keep;
-          void main(){if(keep<.5||tongue<.01)discard;float r=length(gl_PointCoord-.5)*2.;if(r>1.)discard;
-          gl_FragColor=vec4(pow(color,vec3(.9))*1.15,(1.-smoothstep(.3,.92,r))*smoothstep(0.,.15,tongue));}`,
+          ${dotCoverage}
+          void main(){if(keep<.5||tongue<.01)discard;
+          gl_FragColor=vec4(pow(color,vec3(.9))*1.15,coverage()*smoothstep(0.,.15,tongue));}`,
       });
       const tonguePoints = new THREE.Points(tongueGeometry, tongueMaterial);
       tonguePoints.renderOrder = 3;
@@ -540,13 +552,25 @@ export default function Portrait2D({
       let width = 1,
         height = 1,
         fit = 1,
+        displayRatio = 1,
+        dotSize = 1,
         zoom = 1,
         targetZoom = 1,
         nonce = state.current.command.nonce;
       const resize = () => {
         width = container.clientWidth;
         height = container.clientHeight;
+        // Render directly on the display grid. Bound the drawing buffer
+        // on large displays without downsampling typical retina screens.
+        displayRatio = window.devicePixelRatio;
+        const ratio = Math.min(
+          displayRatio,
+          Math.sqrt(8_388_608 / (width * height)),
+        );
+        if (renderer!.getPixelRatio() !== ratio) renderer!.setPixelRatio(ratio);
         renderer!.setSize(width, height);
+        starsMaterial!.uniforms.pixelRatio.value = ratio;
+        uniforms.wordPointSize.value = ratio * 1.6;
         camera.left = -width / 2;
         camera.right = width / 2;
         camera.top = height / 2;
@@ -562,9 +586,7 @@ export default function Portrait2D({
         );
         fit *= 0.96;
         points.position.y = legend / 2 + 5;
-        uniforms.pointSize.value =
-          Math.max(0.8, (fit / source.height) * 2.6) *
-          renderer!.getPixelRatio();
+        dotSize = Math.max(0.84, (fit / source.height) * 2.6) * ratio;
       };
       observer = new ResizeObserver(resize);
       observer.observe(container);
@@ -875,6 +897,7 @@ export default function Portrait2D({
       const profileTarget = new THREE.Vector3();
       const render = (now: number) => {
         if (!alive) return;
+        if (displayRatio !== window.devicePixelRatio) resize();
         const elapsed = now - previous;
         const dt = Math.min(elapsed / 1000, 0.05);
         previous = now;
@@ -891,6 +914,8 @@ export default function Portrait2D({
         zoom +=
           (targetZoom - zoom) * (reduced.matches ? 1 : 1 - Math.exp(-dt * 12));
         points.scale.setScalar(fit * zoom);
+        // Keep the occupied area stable as the distance between dots changes.
+        uniforms.pointSize.value = dotSize * zoom;
         uniforms.fieldExtent.value.set(
           (width * 0.47) / (fit * zoom),
           (height * 0.46) / (fit * zoom),
