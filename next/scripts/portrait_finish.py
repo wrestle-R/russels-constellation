@@ -472,10 +472,19 @@ def locks(m, fill, curl_spans, amount=1.0, arrange=0.65):
         parting = guide[:, 0] / 31 + 1.4 * sin(guide[:, 2] / 54) + .5 * sin(guide[:, 1] / 39)
         crest = 0.5 + 0.5 * cos(parting)
         grouping = lift * clearance * weight
+        # Broaden each curl around its own centre in the scalp tangent
+        # plane. Keep its roots and the portion under the band stationary.
+        span_offset = guide - guide.mean(axis=0)
+        spread = span_offset - outward * (span_offset * outward).sum(axis=1)[:, None]
+        # Let a few broader locks break the surface while neighbouring
+        # curls sit below them. Keep all strands on the same guide.
+        prominence = smooth(cos(phase), -.57, .54)
+        spread *= ((.19 + .17 * prominence) * grouping)[:, None]
         gather = -6.5 * grouping * sin(parting)
         rise = amount * bulk * (5 + 10 * back) + grouping * (8 * crest - 4)
-        wave = sin(9 * t + phase) * 3.2 + sin(4 * t + 0.7 * phase) * 2.7
-        bright = sin(1.8 * pi * t + phase) ** 6
+        rise -= 17 * (1 - prominence) * grouping
+        wave = sin(7 * t + phase) * 2.1 + sin(4 * t + 0.7 * phase) * 2.7
+        bright = sin(1.25 * pi * t + phase) ** 4
         bright = bright * (1 - .16 * grouping) + .16 * grouping * crest**2
         warm = rng.uniform(0.8, 1.19)
         for k, (sides, radius) in enumerate(
@@ -496,6 +505,7 @@ def locks(m, fill, curl_spans, amount=1.0, arrange=0.65):
             motion = (bias - v) * (arrange * strength * coverage[:, None])
             motion += radial * rise[:, None]
             motion[:, 0] += gather
+            motion += spread
             width = np.linalg.norm(offset, axis=2).mean(1)
             # Thicker grouped locks emerge out of a dark mass. Retain fine tips.
             thicken = 1.0 + amount * weight * (0.62 + 0.38 * inside) * (0.86 + 0.14 * lift) * (
@@ -522,7 +532,7 @@ def locks(m, fill, curl_spans, amount=1.0, arrange=0.65):
             glow = (0.125 + 0.64 * peak + 0.31 * bright) * weight
             value = [0.96, 1.04, 1.12, 1.12, 1.0, 1.05, 0.86, 0.88, 0.96][k]
             body = (sheen + 0.114 * glow) * value
-            body *= 1 + grouping * (.29 * crest - .14)
+            body *= 1 + grouping * (.29 * crest - .14 + .19 * (prominence - .6))
             shared = body[:, None] * np.array([1.0, 0.918, 0.853])
             silk = 0.63 if k < 5 else 0.42
             tone = old * (1 - silk) + shared[:, None] * silk
