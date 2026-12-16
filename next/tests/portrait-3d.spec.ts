@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Browser, type Page } from "@playwright/test";
 import { angles, createOrbit, tour } from "../app/face/angles";
 import { publishedModel } from "../app/face/model-url";
 
@@ -430,12 +430,13 @@ test("the downloadable GLB has rigid mesh parts without morphs or image layers",
   expect(nearest - farthest).toBeGreaterThan(0.1);
 });
 
-test("the face stays centred and bright when the phone is sideways", async ({
-  browser,
-}) => {
+async function checkLandscapePortrait(
+  browser: Browser,
+  deviceScaleFactor: number,
+) {
   const page = await browser.newPage({
     viewport: { width: 568, height: 320 },
-    deviceScaleFactor: 2,
+    deviceScaleFactor,
     isMobile: true,
     hasTouch: true,
     reducedMotion: "reduce",
@@ -471,10 +472,33 @@ test("the face stays centred and bright when the phone is sideways", async ({
       frame.y + frame.height / 2 - Math.round((frame.height * 10) / 512);
     expect(Math.abs(cy - 183)).toBeLessThan(3);
     expect(Math.abs((await brightness()) / reference - 1)).toBeLessThan(0.1);
+
+    // Three stops take the dots past their minimum diameter on this phone.
+    // Reversing the zoom must restore the same grain without a reset.
+    const crop = () => page.screenshot({ clip: centre });
+    const front = await crop();
+    for (let i = 0; i < 3; i++) await page.getByLabel("Zoom in").tap();
+    await expect.poll(async () => (await crop()).equals(front)).toBe(false);
+    for (let i = 0; i < 3; i++) await page.getByLabel("Zoom out").tap();
+    await expect.poll(async () => (await crop()).equals(front)).toBe(true);
   } finally {
     await page.close();
   }
+}
+
+test("the face stays centred and bright when the phone is sideways", async ({
+  browser,
+}) => {
+  await checkLandscapePortrait(browser, 2);
 });
+
+for (const density of [1, 3]) {
+  test(`sideways portrait brightness and zoom return at ${density}×`, async ({
+    browser,
+  }) => {
+    await checkLandscapePortrait(browser, density);
+  });
+}
 
 test("the particle portrait has only camera controls and preserves zoom across views", async ({
   page,
