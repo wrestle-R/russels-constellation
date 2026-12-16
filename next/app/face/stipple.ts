@@ -918,6 +918,30 @@ export function stipple(
           gl_FragColor.a=1.-transmission*(1.-.43*clearGlass);
         #endif
         #ifdef SCALP
+          // The exposed mesh carries more yellow than the frontal dots.
+          // Reduce its chroma without changing linear luminance.
+          float skinBand=smoothstep(140.,278.,q.z)*smoothstep(-253.,-176.,q.y)
+                        *(1.-smoothstep(215.,302.,q.y));
+          // The cheek and throat have warmer diffuse pigment than the
+          // nose and forehead. Balance only the exposed surface there.
+          float cheekTone=smoothstep(61.,131.,abs(q.x-7.))*smoothstep(132.,158.,-q.y)*
+            (1.-smoothstep(211.,291.,-q.y))*smoothstep(142.,264.,q.z);
+          float throatTone=smoothstep(340.,470.,-q.y)*smoothstep(-275.,-65.,q.z)*
+            (1.-smoothstep(164.,302.,q.z));
+          float uncovered=1.-smoothstep(.08,.58,cover);
+          float balance=(.22*skinBand+.17*cheekTone+.20*throatTone)*uncovered;
+          if(balance>0.) {
+            vec4 linearSkin=sRGBTransferEOTF(min(vec4(1.),gl_FragColor));
+            float skinY=dot(linearSkin.rgb,vec3(.2126,.7152,.0722));
+            linearSkin.rgb=mix(linearSkin.rgb,vec3(skinY),balance);
+            gl_FragColor.rgb=sRGBTransferOETF(linearSkin).rgb;
+          }
+          // Let a little diffuse light through between the frontal dots.
+          // Follow the lip shading so the closed mouth keeps its dark seam.
+          float mouthTone=smoothstep(213.,266.,-q.y)*(1.-smoothstep(308.,358.,-q.y))*
+            (1.-smoothstep(107.,175.,abs(q.x-7.)))*smoothstep(282.,363.,q.z);
+          float diffuseFloor=cover*max(cheekTone,mouthTone)*smoothstep(.06,.40,ink.r);
+          gl_FragColor.rgb+=vec3(.108,.078,.063)*diffuseFloor;
           gl_FragColor.rgb=finishSkin(gl_FragColor.rgb,q);
         #endif
         ${pass === "constant" ? "gl_FragColor.rgb=vec3(.063);" : ""}
