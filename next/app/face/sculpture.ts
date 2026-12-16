@@ -181,14 +181,15 @@ export async function mountPortrait(
         instant ||
         contacts.size === 2 ||
         (panning && contacts.size === 1) ||
-        (Math.abs(camera.zoom - zoom) < 0.0002 &&
-          pan.distanceToSquared(panTarget) < 0.001);
+        (Math.abs(camera.zoom - zoom) * frameSpan < 0.25 &&
+          pan.distanceToSquared(panTarget) < 0.0625);
       if (snap) {
         camera.zoom = zoom;
         pan.copy(panTarget);
       } else {
-        camera.zoom += (zoom - camera.zoom) * ease;
-        pan.lerp(panTarget, ease);
+        const zoomEase = 1 - Math.exp(-28 * dt);
+        camera.zoom += (zoom - camera.zoom) * zoomEase;
+        pan.lerp(panTarget, zoomEase);
         moving = true;
       }
       frameCamera();
