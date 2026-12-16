@@ -79,10 +79,13 @@ export const coverageShader = `
       }
 `;
 
+export type DiagnosticPass = "constant" | "unlit" | "solid" | null;
+
 export function createParticles(
   data: ArrayBuffer,
   size: THREE.IUniform<number>,
   density: THREE.IUniform<number>,
+  pass: DiagnosticPass = null,
 ) {
   // The optional particle buffer in the glTF scene contains positions in
   // metres, packed normals with sampling phase, and sRGB + seed.
@@ -213,6 +216,7 @@ export function createParticles(
         // fewer pixels than the side of the neck. Integrate its overlap.
         float edge=smoothstep(.092,.119,-position.y-.34*position.z);
         opacity*=1.-.36*edge*max(overlap,subpixel);
+        ${pass === "constant" ? "shade=vec3(1.);" : pass === "unlit" ? "shade=pigment.rgb;" : ""}
       }`,
     fragmentShader: `
       varying vec3 shade;

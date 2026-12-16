@@ -1,3 +1,4 @@
+import type { DiagnosticPass } from "./particles";
 import { coverageShader, pigmentShader } from "./particles";
 import * as THREE from "three";
 
@@ -93,6 +94,7 @@ export function stipple(
   layers: THREE.IUniform<THREE.Vector3>,
   size: THREE.IUniform<number>,
   density: THREE.IUniform<number>,
+  pass: DiagnosticPass = null,
 ) {
   const curl = mesh.name === "Curls",
     lens = mesh.name === "Amber_lenses";
@@ -597,6 +599,7 @@ export function stipple(
         #endif
         ink*=mix(vec3(1.),vec3(.89,.88,.87),frame*(1.-smoothstep(.19,.50,ink.r)));
         ink=tintLight(ink,vec3(1.,.93,.86),frame*smoothstep(.17,.49,ink.r)*.64);
+        ${pass === "unlit" ? "ink=pow(color.rgb,vec3(.4545));" : ""}
         gl_Position=projectionMatrix*eye;
       }`,
     fragmentShader: `
@@ -836,6 +839,9 @@ export function stipple(
           colour=mix(colour,ink,.68+.32*smoothstep(.48,.78,ink.g));
         #endif
         gl_FragColor=vec4(mix(max(vec3(.054),colour),vec3(.063),cover),1.-transmission);
+        ${pass === "constant" ? "gl_FragColor.rgb=vec3(.063);" : ""}
+        ${pass === "solid" ? "gl_FragColor=vec4(vec3(.5),1.);" : ""}
+        ${pass === "unlit" ? "gl_FragColor.rgb=mix(ink,vec3(.063),cover);" : ""}
       }`,
   });
 }

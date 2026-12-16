@@ -62,13 +62,22 @@ export async function mountPortrait(
   let uprightScale = 1,
     framing = 1,
     tangent = 1;
+  const diagnostic =
+    process.env.NODE_ENV === "development"
+      ? new URLSearchParams(window.location.search).get("diagnostic")
+      : null;
+  const pass =
+    diagnostic === "constant" || diagnostic === "unlit" || diagnostic === "solid"
+      ? diagnostic
+      : null;
   for (const mesh of meshes) {
     (mesh.material as THREE.Material).dispose();
-    mesh.material = stipple(mesh, tile, layers, size, density);
+    mesh.material = stipple(mesh, tile, layers, size, density, pass);
   }
-  const cloud = samples && createParticles(samples, size, density);
+  const cloud = samples && createParticles(samples, size, density, pass);
   if (cloud) {
     // Draw the attached dots after the amber glass has written its depth.
+    cloud.visible = pass !== "solid";
     cloud.renderOrder = 1;
     portrait.add(cloud);
   }
@@ -632,6 +641,26 @@ export async function mountPortrait(
   canvas.addEventListener("dblclick", reset, options);
   canvas.addEventListener("webglcontextrestored", requestRender, options);
   window.addEventListener("resize", resize, options);
+  // Replay an exact pose and camera gate without animation timing jitter.
+  // Return the local-to-clip matrix for tracking identical surface patches.
+  const probe = canvas as HTMLCanvasElement & {
+    portraitPose?: (pose: number[]) => number[];
+  };
+  if (pass || diagnostic === "shaded") {
+    probe.portraitPose = ([yaw, pitch = 0, roll = 0, x = 0, y = 0, scale = 1]) => {
+      freeze();
+      cancelAnimationFrame(frame);
+      orient([yaw, pitch, roll], target);
+      portrait.quaternion.copy(target);
+      gate.set(x, -y, scale);
+      gateTarget.copy(gate);
+      render(performance.now());
+      return camera.projectionMatrix.clone()
+        .multiply(camera.matrixWorldInverse)
+        .multiply(portrait.matrixWorld)
+        .toArray();
+    };
+  }
   return {
     reset,
 
@@ -640,6 +669,7 @@ export async function mountPortrait(
     zoom: (direction: number) => zoomBy(1.22 ** direction),
     dispose() {
       window.clearTimeout(wheelIdle);
+      if (probe.portraitPose) delete probe.portraitPose;
       listeners.abort();
       blur();
       observer.disconnect();
