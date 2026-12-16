@@ -520,10 +520,14 @@ export function stipple(
           float incline=-normalMatrix[1].z;
           float shade=1.-.08*smoothstep(421.,656.,depth);
           float neckBounce=1.-.66*smoothstep(.02,.79,-incline);
-          float neckEdge=1.+.12*dot(N,L)*(1.-smoothstep(464.,605.,depth));
+          float neckEdge=1.+.21*dot(N,L)*(1.-smoothstep(490.,634.,depth));
           float reflected=smoothstep(90.,229.,abs(p.x-6.));
           vec3 throat=(vec3(.564,.35,.192)+reflected*vec3(.054,.032,.021))*shade*neckBounce*neckEdge;
-          ink=mix(ink,throat,0.58*baseBlend);
+          float frontNeck=smoothstep(-.45,.82,normalMatrix[2].z);
+          throat*=1.06-.17*frontNeck;
+          throat*=1.-.21*frontNeck*smoothstep(-.32,.04,normalMatrix[1].z);
+          // Keep the sculpted hollows visible beneath the reflected fill.
+          ink=mix(ink,throat,0.43*baseBlend);
           // The cap turns under the nape on an oblique axis. Let the
           // grazing light die away as the surface rounds underneath.
           float facing=dot(normal,normalize(vec3(0.,-1.,-.34)));
@@ -539,12 +543,18 @@ export function stipple(
           float underside=cap*floorFill;
           vec2 radius=vec2((p.x-6.)/270.,(p.z+139.)/220.);
           float hollow=1.-smoothstep(.04,.94,dot(radius,radius));
-          float reflectedLight=.385-.048*hollow+.041*(1.-roll)+.038*dot(N,L);
+          float reflectedLight=.36-.17*hollow+.062*(1.-roll)+.087*dot(N,L);
           ink=mix(ink,reflectedLight*vec3(1.,.723,.56),underside*(.62+.26*roll));
           // Contact shadow in the hollow under the jaw.
           float throatLine=exp(-pow(abs(p.y+451.+.0022*(p.x-7.)*(p.x-7.))/80.,2.));
           float shadow=throatLine*smoothstep(-95.,113.,p.z)*(1.-smoothstep(255.,338.,p.z));
           ink*=1.-.074*shadow;
+          float neckFill=baseBlend*frontNeck*smoothstep(-.28,.14,normalMatrix[1].z);
+          ink*=1.-.15*neckFill;
+          float sideFill=smoothstep(.15,.51,abs(normalMatrix[0].z));
+          ink*=1.+neckFill*(.23*sideFill-.25*smoothstep(.04,.27,normalMatrix[1].z));
+          float shallow=frontNeck*(1.-sideFill)*smoothstep(-.25,.03,normalMatrix[1].z);
+          ink*=1.-baseBlend*shallow*vec3(.095,.13,.17);
         #endif
         #ifdef EYES
           // The eye is viewed through the smoked lens. Preserve the dark
@@ -729,7 +739,7 @@ export function stipple(
           level-=.58*baseEdge*packedDots;
           // Recover the grain between projected samples as the cheek turns.
           float exposed=smoothstep(.68,1.33,pos.z)*(1.-smoothstep(.32,1.,cover));
-          intensity*=1.+.14*exposed*wide*(1.-separated);
+          intensity*=1.+.14*exposed*wide*(1.-separated)+.25*baseEdge;
         #endif
         intensity*=1.-.31*packedDots;
         #ifdef STRAND_LIGHTING
@@ -825,9 +835,9 @@ export function stipple(
           float fleck=dotField(tangent*.72,-.78);
           if(layers.y>0.) fleck=mix(fleck,dotField(tangent*1.018234,-.78),layers.y);
           float radius=length((neck.xz-vec2(6.,-139.))/vec2(270.,220.));
-          float bounce=.68+.32*smoothstep(.12,.68,radius)-.35*smoothstep(.74,1.03,radius);
+          float bounce=.49+.51*smoothstep(.10,.74,radius)-.35*smoothstep(.74,1.03,radius);
           // Modulate the lit neck instead of replacing its diffuse colour.
-          vec3 stipple=ink*bounce*max(.16,1.+3.2*(fleck-.159)*layers.z);
+          vec3 stipple=ink*bounce*max(.10,1.+4.25*(fleck-.159)*layers.z);
           colour=mix(colour,stipple,cut*.78);
         #endif
         #ifdef STRAND_LIGHTING
