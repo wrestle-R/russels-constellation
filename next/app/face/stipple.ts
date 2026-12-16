@@ -1,5 +1,5 @@
 import type { DiagnosticPass } from "./particles";
-import { coverageShader, pigmentShader } from "./particles";
+import { coverageShader, pigmentShader, skinResponse } from "./particles";
 import * as THREE from "three";
 
 const side = 64;
@@ -622,11 +622,17 @@ export function stipple(
           // Separate the broad diffuse plane from the narrower key light.
           float keyMask=keyArea(skinPoint);
           float peakLight=smoothstep(.23,.50,ink.r);
-          ink+=keyMask*(vec3(.064,.071,.078)*peakLight-.013);
+          ink+=keyMask*(vec3(.082,.089,.092)*peakLight-.018);
           ink*=browLightGain(skinPoint);
           float turnLight=smoothstep(.04,.55,abs(normalMatrix[0].z))*keyArea(skinPoint);
           ink=tintLight(ink,vec3(1.,.86,.75),.38*turnLight);
-          ink=tintLight(ink,vec3(1.,.69,.46),.22*cheekPlane);
+          float headOn=smoothstep(.82,.99,normalMatrix[2].z);
+          ink=tintLight(ink,vec3(1.,.75,.55),.32*headOn*keyMask);
+          ink=tintLight(ink,vec3(1.,.67,.43),.43*cheekPlane);
+          // Warm the diffuse planes while leaving the bright cores alone.
+          float diffuseSkin=facial*headOn*(1.-smoothstep(.32,.62,ink.r));
+          ink*=1.+diffuseSkin*vec3(.008,-.016,-.064);
+          ink+=vec3(.038,.025,.012)*cheekPlane*smoothstep(.13,.38,ink.r);
         #endif
         ink*=mix(vec3(1.),vec3(.89,.88,.87),frame*(1.-smoothstep(.19,.50,ink.r)));
         ink=tintLight(ink,vec3(1.,.93,.86),frame*smoothstep(.17,.49,ink.r)*.64);
@@ -646,6 +652,7 @@ export function stipple(
       uniform float grain, size, density, frame, lens, audio;
       uniform vec3 layers;
 
+      ${skinResponse}
       // Correct elliptical footprints where the projected plane stretches.
       // Use the area-preserving part of its Jacobian to keep the dots round.
       float dotField(vec2 st, float bias){
@@ -880,14 +887,38 @@ export function stipple(
           colour/=1.+.82*max(0.,colour.r-.30);
           colour=mix(colour,ink,.27*smoothstep(.11,.32,-pos.y));
         #endif
+        #ifdef SCALP
+          // Dense close-ups reveal bright grain cores previously averaged
+          // with their neighbours. Compress RGB together to preserve hue.
+          float peak=max(colour.r,max(colour.g,colour.b));
+          float shoulder=max(0.,peak-.69);
+          // Preserve saturated flecks and compress only near-neutral peaks.
+          float glare=smoothstep(.49,.77,min(colour.g,colour.b));
+          colour/=1.+mix(.09+.57*glare,.66,wide)*closeUp*front*shoulder;
+          // Separate midtones at normal scale without lifting dark pores.
+          float relief=smoothstep(.11,.48,value)-.32;
+          colour*=1.+.09*front*relief*(1.-closeUp)*(1.-smoothstep(.65,.85,value));
+        #endif
+        // Keep the fine bright dots on the bridge within the display gamut.
+        float bridgeZone=(1.-smoothstep(.13,.43,abs(pos.x-.032)))*smoothstep(1.24,1.62,pos.z);
+        float brightCore=max(0.,dot(colour,vec3(.299,.587,.114))-.72);
+        colour/=1.+closeUp*bridgeZone*brightCore*.93;
         #ifdef EYES
           // Keep an unbroken iris and one highlight behind the lens.
           colour=mix(colour,ink,.68+.32*smoothstep(.48,.78,ink.g));
         #endif
+        // Keep deep shadows close to the charcoal field while preserving
+        // highlight colour and the centres of the original point samples.
+        float light=dot(colour,vec3(.299,.587,.114));
+        float toe=smoothstep(.05,.105,light)*(1.-smoothstep(.105,.27,light));
+        colour*=1.-.14*toe*(1.-lens)*wide;
         gl_FragColor=vec4(mix(max(vec3(.054),colour),vec3(.063),cover),1.-transmission);
         #ifdef AMBER_LENS
           gl_FragColor.rgb*=.65;
           gl_FragColor.a=1.-transmission*(1.-.43*clearGlass);
+        #endif
+        #ifdef SCALP
+          gl_FragColor.rgb=finishSkin(gl_FragColor.rgb,q);
         #endif
         ${pass === "constant" ? "gl_FragColor.rgb=vec3(.063);" : ""}
         ${pass === "solid" ? "gl_FragColor=vec4(vec3(.5),1.);" : ""}

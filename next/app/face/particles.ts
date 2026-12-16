@@ -23,7 +23,7 @@ export const pigmentShader = `
         // The brow faces the softbox at level pitch and falls into
         // the shadow of the hair when the head tilts forward.
         float pitch=normalMatrix[1].z;
-        float key=.138-.24*smoothstep(.014,.29,pitch);
+        float key=.084-.19*smoothstep(.014,.29,pitch);
         key-=.125*smoothstep(.10,.46,-pitch);
         return 1.+key*brow*facing;
       }
@@ -81,6 +81,22 @@ export const coverageShader = `
 
 export type DiagnosticPass = "constant" | "unlit" | "solid" | null;
 
+// Keep the same soft highlight curve as the projected dots give way to
+// surface grain. The cheek and brow masks stop short of the glasses.
+export const skinResponse = `
+      vec3 finishSkin(vec3 c, vec3 p) {
+        float face=smoothstep(156.,288.,p.z)*(1.-smoothstep(252.,322.,abs(p.x)));
+        float brow=smoothstep(64.,115.,p.y)*(1.-smoothstep(210.,303.,p.y));
+        float cheek=smoothstep(128.,174.,-p.y)*(1.-smoothstep(215.,293.,-p.y));
+        float nose=smoothstep(375.,429.,p.z)*(1.-smoothstep(21.,53.,abs(p.x-7.)));
+        float mask=face*max(nose,max(brow,cheek));
+        float y=dot(c,vec3(.299,.587,.114));
+        float highlight=smoothstep(.36,.80,y);
+        float gain=.085*smoothstep(.13,.34,y)*(1.-highlight)-.105*highlight;
+        return mix(c,min(vec3(1.),c*(1.+gain)),mask);
+      }
+`;
+
 export function createParticles(
   data: ArrayBuffer,
   size: THREE.IUniform<number>,
@@ -111,6 +127,7 @@ export function createParticles(
       varying vec2 fleckOffset;
       ${coverageShader}
       ${pigmentShader}
+      ${skinResponse}
 
       void main(){
         vec4 eye=modelViewMatrix*vec4(position,1.);
@@ -209,6 +226,15 @@ export function createParticles(
         float forward=smoothstep(.86,.99,normalMatrix[2].z)*
           (1.-smoothstep(.04,.28,abs(normalMatrix[1].z)));
         shade*=1.+forward*sheen*vec3(.115,.069,.018)*(1.-smoothstep(.73,1.,shade.r));
+        shade=tintLight(shade,vec3(1.,.765,.565),forward*sheen*.34);
+        float ivory=isFace*(1.-glass)*smoothstep(.54,.79,shade.r);
+        shade=tintLight(shade,vec3(1.,.86,.73),ivory*.18);
+        float cheek=smoothstep(55.,130.,abs(q.x-7.))*smoothstep(210.,322.,q.z)*
+          smoothstep(63.,123.,-q.y)*(1.-smoothstep(205.,275.,-q.y));
+        shade*=1.+cheek*vec3(.092,.039,-.023)*(1.-glint);
+        float hotCore=max(0.,dot(shade,vec3(.299,.587,.114))-.72);
+        shade/=1.+magnified*max(bridge,glass)*hotCore*.94;
+        shade+=ivory*vec3(.021,.024,.022)*(1.-smoothstep(.82,1.,shade.r));
         // Roll off only the hottest samples under the overhead light.
         float overhead=smoothstep(.12,.54,normalMatrix[1].z);
         shade/=1.+max(0.,shade.r-.81)*(.23*(1.-soft)+.38*overhead);
@@ -216,6 +242,7 @@ export function createParticles(
         // fewer pixels than the side of the neck. Integrate its overlap.
         float edge=smoothstep(.092,.119,-position.y-.34*position.z);
         opacity*=1.-.36*edge*max(overlap,subpixel);
+        shade=finishSkin(shade,q);
         ${pass === "constant" ? "shade=vec3(1.);" : pass === "unlit" ? "shade=pigment.rgb;" : ""}
       }`,
     fragmentShader: `
