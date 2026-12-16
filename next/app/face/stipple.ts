@@ -105,6 +105,7 @@ export function stipple(
     transparent: lens,
     defines: {
       ...(mesh.name === "Eyes" ? { EYES: 1 } : {}),
+      ...(mesh.name === "Eyelids" ? { EYELIDS: 1 } : {}),
       ...(mesh.name === "Bridge" ? { BRIDGE: 1 } : {}),
       ...(mesh.name === "Head" ? { SCALP: 1 } : {}),
       ...(mesh.name === "Headphone_shells" ? { SHELL: 1 } : {}),
@@ -566,7 +567,19 @@ export function stipple(
           float lidShade=smoothstep(.04,.36,-normalMatrix[1].z);
           float catchlight=smoothstep(.55,.85,base.g);
           ink=max(vec3(.02),base*1.06-.012)*(1.-.42*lidShade);
-          ink+=vec3(.12,.11,.085)*catchlight;
+          // Keep the corneal reflection independent of the socket shadow.
+          float socketFill=1.-smoothstep(-.024,.024,position.x);
+          ink*=1.+(.22*socketFill-.10)*(1.-catchlight);
+          // The lid and tinted lens shade the corneal glint from below.
+          ink*=1.-.36*lidShade*catchlight;
+          ink+=vec3(.11,.106,.088)*catchlight*(1.-lidShade);
+        #endif
+        #ifdef EYELIDS
+          // An opaque lid sits behind the glass. Projected lens samples
+          // otherwise cut a second line of dark holes across the crease.
+          float lowerLid=smoothstep(.005,.014,-position.y);
+          cover*=1.-.84*lowerLid;
+          ink=mix(ink,base*vec3(.77,.74,.71),lowerLid*.58);
         #endif
         #ifdef BAND
           // A narrow recessed seam where the swivel enters the headband.
@@ -851,6 +864,11 @@ export function stipple(
         vec3 smoke=vec3(.102,.079,.048)+ink*.065;
         colour=mix(colour,smoke,lens*(.38+.54*clearGlass));
         float transmission=lens*(.16+.29*clearGlass)*(1.-.55*cover)*smoothstep(.045,.31,abs(pos.x));
+        #ifdef EYELIDS
+          // Keep the lid crease dimmer than the corneal reflection.
+          colour/=1.+.82*max(0.,colour.r-.30);
+          colour=mix(colour,ink,.27*smoothstep(.11,.32,-pos.y));
+        #endif
         #ifdef EYES
           // Keep an unbroken iris and one highlight behind the lens.
           colour=mix(colour,ink,.68+.32*smoothstep(.48,.78,ink.g));
