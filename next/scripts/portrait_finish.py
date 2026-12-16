@@ -584,7 +584,7 @@ def neck(m, strength=1.0):
     # Carry the wall farther below the jaw, including the closing pole.
     extension = strength * smooth(index, -116, -26)
     y -= 13.0 * extension
-    x += (x - 6.) * (.072 - .055 * back) * extension
+    x += (x - 6.) * (.043 - .034 * back) * extension
     # Recess the middle of the underside into the curved outer wall.
     cup = smooth(index, -37, -1)
     y += 12.0 * strength * cup
@@ -690,7 +690,14 @@ def finish_geometry(meshes, fill, curl_spans):
     locks_xyz[:] = (pts - outward[idx] * inset[:, None]) * 0.0002
     correct(meshes, ["Curls"])
     neck(meshes)
-    correct(meshes, ["Head"])
+    # Fill the hollow between the jaw angle and throat. Move the beard
+    # with the skin so the roots stay attached in profile.
+    for part in ("Head", "Stubble"):
+        vertices = meshes[part][0]
+        x, y, z = vertices.T / .0002
+        support = bell(y, -385., 90.) * bell(z, 65., 166.) * smooth(abs(x), 74., 183.)
+        vertices[:, 0] *= 1 + .063 * support
+    correct(meshes, ["Head", "Stubble"])
     sweep(meshes, fill)
     correct(meshes, ["Amber lenses", "Frames", "Bridge", "Hinges", "Temples"])
     quantize(meshes)
