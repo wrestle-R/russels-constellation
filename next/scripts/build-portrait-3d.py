@@ -527,8 +527,8 @@ def eye(sign):
         x = sign * (136 + 63 * t)
         line = 623 - 3 * t + 1.4 * cos(pi * t)
         arc = np.maximum(0, 1 - t * t) ** 0.74
-        upper = line - 22 * arc * (1 - 0.20 * t)
-        lower = line + 12 * arc * (1 + 0.10 * t)
+        upper = line - 24 * arc * (1 - 0.20 * t)
+        lower = line + 14 * arc * (1 + 0.10 * t)
         return x, upper, lower
 
     def cornea(t, y):
@@ -573,11 +573,16 @@ def eye(sign):
     for i, edge in enumerate((upper, lower)):
         span = (1 - q * q) ** 0.62
         h = 0.5 - 0.5 * cos(2 * pi * a)
-        width = 53 if i == 0 else 45
-        y = edge + (-1 if i == 0 else 1) * span * (width * h - 2.3)
+        width = 53 if i == 0 else 38
+        overlap = 2.3 if i == 0 else 1.2
+        y = edge + (-1 if i == 0 else 1) * span * (width * h - overlap)
         relief = cornea(q, edge) * (1 - h) ** 2 + span * (
             2 + 3 * exp(-(((h - 0.18) / 0.20) ** 2)) - 2 * exp(-(((h - 0.57) / 0.13) ** 2)) - 4 * h
         )
+        if i == 1:
+            # Follow the cornea at the waterline, then roll directly into
+            # the cheek without repeating the upper lid's fold underneath.
+            relief = (cornea(q, edge) + 1.8 * span) * (1 - h) ** 2.5 - 3 * h * span
         z = socket_depth(x, y) + relief - 34 * span * smooth(sin(2 * pi * a), 0.04, -0.39)
         tint = mix([89, 44, 29] if not i else [155, 83, 61], [173, 105, 76], smooth(h, 0, 0.26))
         tint = mix(tint, [159, 101, 73] if not i else [189, 126, 94], smooth(h, 0.33, 0.83))
@@ -585,7 +590,7 @@ def eye(sign):
             tint,
             1 - (0.30 if not i else 0.05) * exp(-(((h - 0.55) / 0.11) ** 2)) + 0.04 * noise(x, y, z, 6),
         )
-        tint = rgb(tint, 0.84 if i == 0 else 0.91)
+        tint = rgb(tint, 0.84 if i == 0 else 0.98)
         ambient = 1 - 0.28 * exp(-(((abs(x) - 142) / 117) ** 2) - ((y - 620) / 82) ** 2)
         ambient *= 1 - 0.24 * exp(-(((abs(x) - 137) / 101) ** 4) - ((y - 614) / 41) ** 2)
         tint = mix(tint, rgb([213, 146, 111], ambient), smooth(h, 0.15, 0.79))
