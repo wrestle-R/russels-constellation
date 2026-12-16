@@ -364,6 +364,12 @@ export function stipple(
           // Only displace the fraction of surface grain carried by the
           // point layer. Keep the calibrated lens coating independent.
           if(lens==0. && frame==0.) cover*=${pointShare};
+          #if defined(SCALP) || defined(BEARD)
+            // At the minimum sprite diameter several samples share a
+            // footprint. Each replaces only its own cell's area of grain.
+            float cell=min(1.,density*2.6/size);
+            cover*=cell*cell;
+          #endif
         #endif
         // Fine relief belongs to the surface. Keep the crease and the
         // nostril openings defined even where the 2D rays are oblique.
@@ -783,6 +789,11 @@ export function stipple(
         // combined light on the areas revealed by a turn.
         float packedDots=clamp(size/(density*2.6)-1.,0.,1.1);
         level+=1.42*packedDots;
+        #if defined(SCALP) || defined(BEARD)
+          // Include overlap along both axes on the curved skin and beard.
+          // The correction vanishes as soon as the dots resolve separately.
+          level+=1.42*packedDots*packedDots;
+        #endif
         // Broad areas under the jaw lose contrast when the cut is seen
         // edge-on. Keep the particle energy uniform at small scales.
         #ifdef SCALP
@@ -792,7 +803,13 @@ export function stipple(
           float exposed=smoothstep(.68,1.33,pos.z)*(1.-smoothstep(.32,1.,cover));
           intensity*=1.+.14*exposed*wide*(1.-separated)+.25*baseEdge;
         #endif
-        intensity*=1.-.31*packedDots;
+        #if defined(SCALP) || defined(BEARD)
+          // The extra diffuse coverage would otherwise wash the stipple
+          // out of the beard and neck as the portrait shrinks.
+          intensity*=1.+.22*packedDots;
+        #else
+          intensity*=1.-.31*packedDots;
+        #endif
         #ifdef STRAND_LIGHTING
           intensity*=1.16;
         #endif
