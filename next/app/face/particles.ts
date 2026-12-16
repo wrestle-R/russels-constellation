@@ -141,7 +141,7 @@ export function createParticles(
         float aperture=1.-.8*(1.-soft*.18)*(1.-opacity)*min(1.,density*2.6/size);
         core=(1.-opacity)*(1.-smoothstep(1.,1.23,2.6*density/size));
         float magnified=smoothstep(1.2,2.5,2.6*density/size);
-        diameter*=sqrt(aperture)*(1.+magnified*mix(.028,-.03,soft));
+        diameter*=sqrt(aperture)*(1.+magnified*mix(.024,-.03,soft));
         opacity/=aperture;
         extent=max(2.,diameter*(1.+.16*soft))+2.*max(abs(fleckOffset.x),abs(fleckOffset.y));
         gl_PointSize=extent;
@@ -224,13 +224,13 @@ export function createParticles(
         float r=length(delta)*2./diameter;
         // At high DPI the 2D renderer resamples its canvas. Spread a little
         // of the bright core into the edge here, keeping the true centres.
-        float a=mix(.3,.04,soft), b=mix(.92,1.16,soft);
+        float a=mix(.3,.04,soft), b=mix(.92,1.19,soft);
         float sprite=1.-smoothstep(a+.16*core,b-.134*core,r);
         float aa=(1.-smoothstep(1.75,2.32,diameter))*mix(.97,0.68,smoothstep(1.3,1.74,diameter));
         float radius=0.89*clamp(sqrt(diameter/1.55),.90,1.12)*(1.-.30*core);
         float w=max(0.,1.-dot(delta,delta)/(radius*radius));
         float integrated=w*w*(.62+.38*w)*diameter*diameter*0.31582/(radius*radius);
-        gl_FragColor=vec4(shade,mix(sprite,integrated,aa)*opacity*(1.-.065*soft));
+        gl_FragColor=vec4(shade,mix(sprite,integrated,aa)*opacity*(1.-.109*soft));
       }`,
   });
   return new THREE.Points(geometry, material);

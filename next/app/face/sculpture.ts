@@ -217,7 +217,7 @@ export async function mountPortrait(
     const inspection = THREE.MathUtils.smoothstep(camera.zoom, 1.15, 2.6);
     const spacing =
       (2.19 + 1.14 * screen) *
-      camera.zoom ** (0.31 - inspection * (0.06 + 0.08 * screen));
+      camera.zoom ** (0.31 - inspection * (0.16 - 0.02 * screen));
     const level = 2 * Math.log2((pixelsPerGrain * camera.zoom) / spacing);
     let layer = Math.floor(level);
     let blend = THREE.MathUtils.smoothstep(level - layer, 0.05, 0.9);
