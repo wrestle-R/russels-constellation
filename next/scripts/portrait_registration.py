@@ -478,6 +478,10 @@ def relight_surface(meshes, fill, surface, render, refit, *, stage="base", captu
             # The renderer centres the glasses above the midpoint of the stage.
             bounds = json.loads((frames / "bounds.json").read_text())
             height, side = bounds["canvasHeight"], bounds["crop"]
+            if isinstance(side, dict):
+                if side["width"] != side["height"]:
+                    raise ValueError("Portrait lighting requires square capture bounds")
+                side = side["width"]
             changes, light = illuminate(
                 meshes, frames, cameras, (height - 2) / side, round(height * 10 / 512) * 512 / side
             )
