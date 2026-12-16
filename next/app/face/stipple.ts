@@ -104,6 +104,7 @@ export function stipple(
     vertexColors: true,
     transparent: lens,
     defines: {
+      ...(lens ? { AMBER_LENS: 1 } : {}),
       ...(mesh.name === "Eyes" ? { EYES: 1 } : {}),
       ...(mesh.name === "Eyelids" ? { EYELIDS: 1 } : {}),
       ...(mesh.name === "Bridge" ? { BRIDGE: 1 } : {}),
@@ -391,7 +392,7 @@ export function stipple(
         if (lens>0.) {
           float gleam=exp(-pow(abs(R.y-.18+.30*R.x)/.082,2.));
           float light=smoothstep(-.002,.015,-position.y);
-          ink+=vec3(.031,.011,.000)*(light+.8*gleam);
+          ink+=vec3(.016,.009,.003)*(light+.55*gleam);
           ink*=vec3(1.008,.985,.961);
           // The rear coating reflects less light back towards the eye.
           ink*=mix(vec3(.68,.71,.77),vec3(1.),smoothstep(-.2,.04,dot(N,V)));
@@ -402,7 +403,7 @@ export function stipple(
         // Soft, dark fabric panels keep the bevel visible in profile.
         ink*=mix(vec3(1.),vec3(.982,.943,.901),audio);
         ink*=1.-skin*(.005+.015*smoothstep(.012,.06,position.z));
-        ink+=lens*vec3(.048,.021,.004)*smoothstep(.0,.015,-position.y);
+        ink+=lens*vec3(.023,.013,.006)*smoothstep(.0,.015,-position.y);
 
         // Glints travel along the edges of the ear cups and headband.
         #ifdef BAND
@@ -629,6 +630,11 @@ export function stipple(
         #endif
         ink*=mix(vec3(1.),vec3(.89,.88,.87),frame*(1.-smoothstep(.19,.50,ink.r)));
         ink=tintLight(ink,vec3(1.,.93,.86),frame*smoothstep(.17,.49,ink.r)*.64);
+        // A narrow reflection along the upper, forward-facing acetate lip.
+        float topLip=smoothstep(.002,.013,position.y)*smoothstep(.039,.065,position.z);
+        ink+=frame*topLip*vec3(.12,.12,.11)*smoothstep(.36,.91,normal.y);
+        float innerRim=(1.-smoothstep(.009,.019,abs(position.x)))*smoothstep(.001,.013,-position.y);
+        ink*=1.-frame*(.055+.32*innerRim+.13*(1.-topLip));
         ${pass === "unlit" ? "ink=pow(color.rgb,vec3(.4545));" : ""}
         gl_Position=projectionMatrix*eye;
       }`,
@@ -858,12 +864,17 @@ export function stipple(
         #endif
         // Keep the inward bevel opaque. At the centre the smoked glass
         // transmits a little of the eye and skin rendered beneath it.
-        vec2 eyeOffset=vec2(abs(pos.x*220.-7.)-136.,pos.y*220.+35.)/vec2(86.,44.);
-        float clearGlass=1.-smoothstep(.54,1.,length(eyeOffset));
+        vec2 eyeOffset=vec2(abs(pos.x*220.-7.)-146.,pos.y*220.+35.);
+        float clearGlass=(1.-smoothstep(56.,121.,abs(eyeOffset.x)))*
+                         (1.-smoothstep(26.,83.,abs(eyeOffset.y)));
         // Keep the amber edges dense, with less stipple over the pupils.
-        vec3 smoke=vec3(.102,.079,.048)+ink*.065;
-        colour=mix(colour,smoke,lens*(.38+.54*clearGlass));
-        float transmission=lens*(.16+.29*clearGlass)*(1.-.55*cover)*smoothstep(.045,.31,abs(pos.x));
+        // Keep the coating even over both pupils. Only the perimeter
+        // carries the reflected room light.
+        vec3 smoke=vec3(.084,.071,.053)+ink*.035*(1.-clearGlass);
+        float lowerLens=smoothstep(4.,66.,-eyeOffset.y);
+        colour=mix(colour,smoke,lens*(.45+.47*clearGlass+.07*lowerLens));
+        // Keep some transmission at the pupil behind the amber coating.
+        float transmission=lens*(.16+(.32-.085*lowerLens)*clearGlass)*(1.-.55*cover*(1.-clearGlass))*smoothstep(.045,.31,abs(pos.x));
         #ifdef EYELIDS
           // Keep the lid crease dimmer than the corneal reflection.
           colour/=1.+.82*max(0.,colour.r-.30);
@@ -874,6 +885,10 @@ export function stipple(
           colour=mix(colour,ink,.68+.32*smoothstep(.48,.78,ink.g));
         #endif
         gl_FragColor=vec4(mix(max(vec3(.054),colour),vec3(.063),cover),1.-transmission);
+        #ifdef AMBER_LENS
+          gl_FragColor.rgb*=.65;
+          gl_FragColor.a=1.-transmission*(1.-.43*clearGlass);
+        #endif
         ${pass === "constant" ? "gl_FragColor.rgb=vec3(.063);" : ""}
         ${pass === "solid" ? "gl_FragColor=vec4(vec3(.5),1.);" : ""}
         ${pass === "unlit" ? "gl_FragColor.rgb=mix(ink,vec3(.063),cover);" : ""}

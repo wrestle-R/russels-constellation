@@ -8,8 +8,8 @@ export const portraitDistance = 2.7;
 export const pigmentShader = `
       // Local lens window over the eye openings, clear of the frame.
       float eyeWindow(vec3 p) {
-        vec2 d=vec2(abs(p.x-7.)-136.,p.y+35.)/vec2(86.,44.);
-        return (1.-smoothstep(.54,1.,length(d)))*smoothstep(256.,328.,p.z);
+        vec2 d=abs(vec2(abs(p.x-7.)-146.,p.y+35.));
+        return (1.-smoothstep(56.,121.,d.x))*(1.-smoothstep(26.,83.,d.y))*smoothstep(256.,328.,p.z);
       }
       // Limit the key light to the brow and nose, away from the frame.
       float keyArea(vec3 p) {
