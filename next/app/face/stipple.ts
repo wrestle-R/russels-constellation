@@ -102,7 +102,6 @@ export function stipple(
   const glasses = mesh.userData.part === "glasses";
   return new THREE.ShaderMaterial({
     vertexColors: true,
-    transparent: lens,
     defines: {
       ...(lens ? { AMBER_LENS: 1 } : {}),
       ...(mesh.name === "Eyes" ? { EYES: 1 } : {}),
@@ -173,6 +172,9 @@ export function stipple(
       varying float cover;
       varying vec3 pos, weights, ink;
       varying vec2 plane;
+      #ifdef AMBER_LENS
+        varying float frontalLight;
+      #endif
       #ifdef STUDIO_FILL
         attribute vec4 _fill, _bounce;
       #endif
@@ -192,6 +194,9 @@ export function stipple(
           N=normalize(normalMatrix*glassNormal);
         }
         vec3 V=normalize(-eye.xyz);
+        #ifdef AMBER_LENS
+          frontalLight=smoothstep(.68,.99,normalMatrix[2].z);
+        #endif
         vec3 L=normalize(vec3(-.5,.85,.65));
         float diffuse=max(0.,dot(N,L));
         float rim=pow(1.-max(0.,dot(N,V)),3.);
@@ -559,8 +564,7 @@ export function stipple(
           ink*=1.-baseBlend*shallow*vec3(.095,.13,.17);
         #endif
         #ifdef EYES
-          // The eye is viewed through the smoked lens. Preserve the dark
-          // pupil while reflecting more of the key from the iris and sclera.
+          // Preserve the pupil and iris for side views beyond the rim.
           // Use the cornea's own painted reflection. A second reflection
           // from the frontal photograph would move independently of it.
           cover=0.;
@@ -648,6 +652,9 @@ export function stipple(
       varying float cover;
       varying vec3 pos, weights, ink;
       varying vec2 plane;
+      #ifdef AMBER_LENS
+        varying float frontalLight;
+      #endif
       uniform sampler2D tile;
       uniform float grain, size, density, frame, lens, audio;
       uniform vec3 layers;
@@ -869,19 +876,15 @@ export function stipple(
         #ifdef STRAND_LIGHTING
           colour*=vec3(.941,.923,.906)*(.95+.055*smoothstep(.08,.31,value));
         #endif
-        // Keep the inward bevel opaque. At the centre the smoked glass
-        // transmits a little of the eye and skin rendered beneath it.
-        vec2 eyeOffset=vec2(abs(pos.x*220.-7.)-146.,pos.y*220.+35.);
-        float clearGlass=(1.-smoothstep(56.,121.,abs(eyeOffset.x)))*
-                         (1.-smoothstep(26.,83.,abs(eyeOffset.y)));
-        // Keep the amber edges dense, with less stipple over the pupils.
-        // Keep the coating even over both pupils. Only the perimeter
-        // carries the reflected room light.
-        vec3 smoke=vec3(.084,.071,.053)+ink*.035*(1.-clearGlass);
-        float lowerLens=smoothstep(4.,66.,-eyeOffset.y);
-        colour=mix(colour,smoke,lens*(.45+.47*clearGlass+.07*lowerLens));
-        // Keep some transmission at the pupil behind the amber coating.
-        float transmission=lens*(.16+(.32-.085*lowerLens)*clearGlass)*(1.-.55*cover*(1.-clearGlass))*smoothstep(.045,.31,abs(pos.x));
+        #ifdef AMBER_LENS
+          // Keep the coating smooth at the centre and denser at the rim.
+          vec2 offset=vec2(abs(pos.x*220.-7.)-146.,pos.y*220.+35.);
+          float centre=(1.-smoothstep(56.,121.,abs(offset.x)))*
+                       (1.-smoothstep(26.,83.,abs(offset.y)));
+          float lowerLens=smoothstep(4.,66.,-offset.y);
+          vec3 smoke=vec3(.084,.071,.053)+ink*.035*(1.-centre);
+          colour=mix(colour,smoke,.45+.47*centre+.07*lowerLens);
+        #endif
         #ifdef EYELIDS
           // Keep the lid crease dimmer than the corneal reflection.
           colour/=1.+.82*max(0.,colour.r-.30);
@@ -912,10 +915,15 @@ export function stipple(
         float light=dot(colour,vec3(.299,.587,.114));
         float toe=smoothstep(.05,.105,light)*(1.-smoothstep(.105,.27,light));
         colour*=1.-.14*toe*(1.-lens)*wide;
-        gl_FragColor=vec4(mix(max(vec3(.054),colour),vec3(.063),cover),1.-transmission);
+        gl_FragColor=vec4(mix(max(vec3(.054),colour),vec3(.063),cover),1.);
         #ifdef AMBER_LENS
-          gl_FragColor.rgb*=.65;
-          gl_FragColor.a=1.-transmission*(1.-.43*clearGlass);
+          // Light the backing with the lens's own amber pigment and grain.
+          // The coating reflects the room but never samples the face behind it.
+          float backingWeight=(.16+(.32-.085*lowerLens)*centre)*(1.-.43*centre)*
+            (1.-.55*cover*(1.-centre))*smoothstep(.045,.31,abs(pos.x));
+          vec3 lensLight=mix(vec3(.185,.150,.130),vec3(.264,.204,.163),frontalLight);
+          vec3 amberBacking=(lensLight+.20*ink)*(1.+.90*dotMask);
+          gl_FragColor.rgb=mix(gl_FragColor.rgb*.65,amberBacking,backingWeight);
         #endif
         #ifdef SCALP
           // The exposed mesh carries more yellow than the frontal dots.
