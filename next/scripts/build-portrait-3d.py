@@ -819,7 +819,7 @@ def glasses(sign):
         rgb([89, 77, 68], 0.86 + 0.31 * cos(a) + 0.33 * exp(-(((y - 583) / 4) ** 2))),
     )
     # Hinge pin and end plate.
-    solid("Hinges", xyz(sign * (306 + 6 * cos(a)), 592 + 14 * sin(a), 285 - 25 * v), [141, 128, 116])
+    solid("Hinges", xyz(sign * (306 + 5 * cos(a)), 592 + 11 * sin(a), 285 - 25 * v), [141, 128, 116])
 
 
 for sign in (-1, 1):
@@ -827,7 +827,7 @@ for sign in (-1, 1):
 u, v = grid(30, 44)
 x = (v - 0.5) * 108
 a = u * 2 * pi
-y = 594 + (12 + 7 * (x / 54) ** 2) * sin(a) - 9 * (x / 54) ** 2
+y = 594 + (10 + 7 * (x / 54) ** 2) * sin(a) - 9 * (x / 54) ** 2
 solid("Bridge", xyz(x, y, lens_z(x) + 12 * cos(a)), rgb([104, 89, 82], 1 + 0.22 * cos(a) - 0.23 * sin(a)))
 
 

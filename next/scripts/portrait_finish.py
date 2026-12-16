@@ -631,7 +631,7 @@ def sweep(m, fill, strength=0.84):
         # Form the slender straight run into the ear cushion.
         a = np.arange(28) * 2 * pi / 28.0
         section = q - path[:, None]
-        section *= np.array([1.10, 1.02, 1.0]) * (1 - .24 * tip[:, None, None])
+        section *= np.array([.96, .88, 1.0]) * (1 - .24 * tip[:, None, None])
         smoothsection = smooth_curve(section, 2.7, axis=0)
         arm[:] = (center[:, None] + smoothsection) * 0.0002
         part[-2:] = arm[[0, -1]].mean(1)
