@@ -679,6 +679,8 @@ def finish_geometry(meshes, fill, curl_spans):
     path = arch.mean(1)
     locks_xyz = meshes["Curls"][0]
     pts = locks_xyz / 0.0002
+    # Lift the rear curls outward without moving the roots by the ears.
+    pts[:, 0] *= 1 + .029 * smooth(-pts[:, 2], 85., 260.) * smooth(pts[:, 1], 95., 235.)
     distance, idx = cKDTree(path[:, :2]).query(pts[:, :2])
     outward = unit((path - [0, 92, 0]) * [1.0, .84, 0.0])
     depth = np.sum((pts - path[idx]) * outward[idx], axis=1)
