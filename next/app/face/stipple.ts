@@ -494,7 +494,7 @@ export function stipple(
           float relief=smoothstep(.015,.073,position.y)*(1.-.55*fringe);
           ink=max(vec3(.015),ink*(1.25+.49*relief)-(.041+.076*relief));
           ink+=fringe*vec3(.067,.064,.061)*(.3+.7*streak);
-          ink+=vec3(.094,.076,.057)*streak*width*shine;
+          ink+=vec3(.071,.058,.046)*streak*width*shine;
           ink+=.047*fringe*streak*key*vec3(1.,.77,.54);
           float frontLight=smoothstep(.78,.99,normalMatrix[2].z);
           ink+=vec3(.056,.063,.07)*frontLight*fringe*streak*key;
@@ -502,6 +502,13 @@ export function stipple(
           float topLight=smoothstep(.02,.29,normalMatrix[1].z);
           ink=max(vec3(.015),ink+threadLight*(ink-.18)*.22);
           ink*=1.-topLight*(.065+.10*smoothstep(.18,.57,ink.r));
+          ink=max(vec3(.015),ink+.10*relief*(ink-.21));
+          // Reduce the continuous bands of light on the widest curl tubes.
+          ink*=1.-.09*relief*smoothstep(.17,.41,ink.r);
+          // Let the broad lock carry the light. Only fibres aligned with
+          // the key should break the dark gaps between neighbouring locks.
+          float silk=streak*key*smoothstep(.32,.73,width);
+          ink*=1.+relief*(.31*silk-.16*(1.-smoothstep(.14,.32,ink.r)));
           ink*=1.-.095*(1.-frontLight)*smoothstep(.28,.62,ink.r);
         #endif
         #ifdef SCALP
