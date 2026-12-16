@@ -618,12 +618,11 @@ export async function mountPortrait(
   window.addEventListener("keyup", modifier, options);
   window.addEventListener("blur", blur, options);
   const viewport = stage.parentElement ?? stage;
-  // Capture once for both the canvas and the overlay controls. A native
-  // select retains its own scrolling while its option list is open.
+  // Let controls handle their own input without rotating the portrait.
   viewport.addEventListener(
     "wheel",
     (event) => {
-      if (event.target instanceof Element && event.target.closest("select"))
+      if (event.target instanceof Element && event.target.closest("select, button"))
         return;
       wheel(event);
     },
