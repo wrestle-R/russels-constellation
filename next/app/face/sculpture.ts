@@ -7,7 +7,16 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 const unit = 0.0002;
 const minZoom = 0.58,
-  maxZoom = 3.6;
+  maxZoom = 3.6,
+  zoomStep = 1.22;
+
+// Both limits cut a step short. Keep the full stops anchored to 1× so
+// reversing at either limit retraces the same scales.
+const zoomStops = [1];
+for (let scale = zoomStep; scale < maxZoom; scale *= zoomStep)
+  zoomStops.push(scale);
+for (let scale = 1 / zoomStep; scale > minZoom; scale /= zoomStep)
+  zoomStops.unshift(scale);
 
 export async function mountPortrait(
   canvas: HTMLCanvasElement,
@@ -368,15 +377,23 @@ export async function mountPortrait(
     );
     requestRender();
   }
-  function zoomBy(factor: number, x = 0, y = 0, dx = 0, dy = 0) {
+  function zoomTo(value: number, x = 0, y = 0, dx = 0, dy = 0) {
     const previous = zoom;
-    setZoom(zoom * factor);
+    setZoom(value);
     const scale = zoom / previous;
     setPan(
       (panTarget.x - x) * scale + x + dx,
       (panTarget.y - y) * scale + y + dy,
-      factor === 1,
+      value === previous,
     );
+  }
+  function stepZoom(direction: number) {
+    // A pinch or Ctrl-scroll can leave the camera between stops.
+    const next =
+      direction > 0
+        ? (zoomStops.find((scale) => scale > zoom) ?? maxZoom)
+        : (zoomStops.findLast((scale) => scale < zoom) ?? minZoom);
+    if (next !== zoom) zoomTo(next);
   }
   // Each finger sends a separate event. Measure the pair against the
   // start of the gesture so an intermediate clamp can't swallow a pan.
@@ -431,7 +448,7 @@ export async function mountPortrait(
     if (contacts.size === 1) {
       const scale =
         (Math.PI / Math.min(canvas.clientWidth, stage.clientHeight)) * 1.35;
-      if (panning) zoomBy(1, 0, 0, e.clientX - p.x, e.clientY - p.y);
+      if (panning) zoomTo(zoom, 0, 0, e.clientX - p.x, e.clientY - p.y);
       else turn((e.clientX - p.x) * scale, (e.clientY - p.y) * scale);
       p.set(e.clientX, e.clientY);
     } else {
@@ -476,8 +493,8 @@ export async function mountPortrait(
     if (!steps) return;
     if (e.ctrlKey || e.metaKey || zoomModifier) {
       const rect = canvas.getBoundingClientRect();
-      zoomBy(
-        Math.exp(-0.2 * THREE.MathUtils.clamp(steps, -3, 3)),
+      zoomTo(
+        zoom * Math.exp(-0.2 * THREE.MathUtils.clamp(steps, -3, 3)),
         e.clientX - rect.left - rect.width / 2,
         e.clientY - rect.top - rect.height / 2 + opticalOffset,
       );
@@ -555,7 +572,7 @@ export async function mountPortrait(
       const dy =
         Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp");
       if (dx || dy) {
-        zoomBy(1, 0, 0, dx * 50, dy * 50);
+        zoomTo(zoom, 0, 0, dx * 50, dy * 50);
         event.preventDefault();
         return;
       }
@@ -576,10 +593,10 @@ export async function mountPortrait(
         break;
       case "+":
       case "=":
-        zoomBy(1.22);
+        stepZoom(1);
         break;
       case "-":
-        zoomBy(1 / 1.22);
+        stepZoom(-1);
         break;
       case " ":
         if (!event.repeat) spin(!playing);
@@ -666,7 +683,7 @@ export async function mountPortrait(
 
     preset,
     spin,
-    zoom: (direction: number) => zoomBy(1.22 ** direction),
+    zoom: stepZoom,
     dispose() {
       window.clearTimeout(wheelIdle);
       if (probe.portraitPose) delete probe.portraitPose;

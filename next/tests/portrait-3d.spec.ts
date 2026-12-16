@@ -499,6 +499,53 @@ test("the particle portrait has only camera controls and preserves zoom across v
   expect((await capture()).equals(side)).toBe(true);
 });
 
+for (const input of ["buttons", "keyboard"]) {
+  test(`zoom ${input} retrace both limits and return to the original scale`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const { canvas, capture } = await open(page);
+    const front = await capture();
+    const button = (inward: boolean) =>
+      page.getByRole("button", { name: inward ? "Zoom in" : "Zoom out" });
+    const step = (inward: boolean) =>
+      input === "buttons"
+        ? button(inward).click()
+        : page.keyboard.press(inward ? "+" : "-");
+
+    for (const inward of [true, false]) {
+      const stops = [front];
+      const count = inward ? 7 : 3;
+      for (let i = 0; i < count; i++) {
+        await expect(button(inward)).toBeEnabled();
+        await step(inward);
+        const current = await capture();
+        expect(current.equals(stops[i])).toBe(false);
+        stops.push(current);
+      }
+      await expect(button(inward)).toBeDisabled();
+      // Repeated input at the end must not accumulate hidden steps.
+      if (input === "buttons") await button(inward).click({ force: true });
+      else await step(inward);
+      expect((await capture()).equals(stops[count])).toBe(true);
+      for (let i = count - 1; i >= 0; i--) {
+        await step(!inward);
+        expect((await capture()).equals(stops[i]), `return stop ${i}`).toBe(true);
+      }
+
+      // A small continuous move lands between 1× and the first full stop.
+      await canvas.hover();
+      await page.keyboard.down("Control");
+      await page.mouse.wheel(0, inward ? -50 : 50);
+      await page.keyboard.up("Control");
+      await expect.poll(async () => (await capture()).equals(front)).toBe(false);
+      expect((await capture()).equals(stops[1])).toBe(false);
+      await step(!inward);
+      await expect.poll(async () => (await capture()).equals(front)).toBe(true);
+    }
+  });
+}
+
 test("fractional wheel steps never overshoot a pose, including across the back", () => {
   const orbit = createOrbit();
   for (let i = 0; i < tour.length; i++) {
