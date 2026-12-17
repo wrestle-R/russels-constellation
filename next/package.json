@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "spotify:snapshot": "node scripts/spotify-snapshot.mjs",
     "portrait:verify": "tsx scripts/verify-portrait.ts",
+    "test:production": "playwright test --config playwright.production.config.ts",
     "test:e2e": "playwright test",
     "format": "prettier --write app components lib scripts tests playwright.config.ts",
     "genres:enrich": "node scripts/enrich-genres.mjs",
