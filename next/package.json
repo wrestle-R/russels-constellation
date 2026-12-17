@@ -8,6 +8,7 @@
     "start": "next start --hostname 127.0.0.1 --port 3000",
     "typecheck": "tsc --noEmit",
     "spotify:snapshot": "node scripts/spotify-snapshot.mjs",
+    "portrait:verify": "tsx scripts/verify-portrait.ts",
     "test:e2e": "playwright test",
     "format": "prettier --write app components lib scripts tests playwright.config.ts",
     "genres:enrich": "node scripts/enrich-genres.mjs",
