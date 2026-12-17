@@ -26,6 +26,7 @@ export async function mountPortrait(
   onView: (id: number | null) => void,
   signal: AbortSignal,
   onZoom?: (magnified: boolean, limit: "min" | "max" | null) => void,
+  surface?: { stipple: typeof stipple; createParticles: typeof createParticles },
 ) {
   const { scene: portrait, parser } = await new GLTFLoader().parseAsync(
     bytes,
@@ -81,11 +82,13 @@ export async function mountPortrait(
     diagnostic === "constant" || diagnostic === "unlit" || diagnostic === "solid"
       ? diagnostic
       : null;
+  const rendererStyle = surface ?? { stipple, createParticles };
   for (const mesh of meshes) {
     (mesh.material as THREE.Material).dispose();
-    mesh.material = stipple(mesh, tile, layers, size, density, zoomFilter, pass);
+    mesh.material = rendererStyle.stipple(mesh, tile, layers, size, density, zoomFilter, pass);
   }
-  const cloud = samples && createParticles(samples, size, density, zoomFilter, pass);
+  const cloud =
+    samples && rendererStyle.createParticles(samples, size, density, zoomFilter, pass);
   if (cloud) {
     // Draw the attached dots after the amber glass has written its depth.
     cloud.visible = pass !== "solid";
