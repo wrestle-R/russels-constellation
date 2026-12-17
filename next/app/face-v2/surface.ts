@@ -315,6 +315,27 @@ export const stipple: typeof finish.stipple = (
         #ifdef SCALP
           // Keep the recessed hair darker and finer than the outer locks.
           contrast=mix(contrast,1.85,roots);
+          // Below the long curls the fitted Head carries the short haircut.
+          // Its darkest values fall below the paper tone and lose all
+          // texture. Follow the back of the skull in surface coordinates.
+          vec3 q=local*220.;
+          float back=smoothstep(128.,277.,-q.z);
+          float hem=-253.+.0016*q.x*q.x;
+          float fade=smoothstep(hem-74.,hem+52.,q.y);
+          float dark=1.-smoothstep(.088,.186,max(rgb.r,rgb.g));
+          float crop=back*fade*dark*(1.-smoothstep(74.,236.,q.y));
+          // Draw short overlapping strokes from the elongated channel of
+          // the existing mipmapped grain. Vary their lay in small tufts.
+          float around=1.8*atan(q.x,max(1.,-q.z));
+          vec2 lay=vec2(around,local.y);
+          lay.x+=.026*sin(11.*lay.x+7.*lay.y)+.009*cos(29.*lay.y-17.*lay.x);
+          lay.y+=.017*sin(18.*around+4.*lay.y);
+          float down=texture2D(tile,lay*vec2(1.06,.39)).a;
+          float tuft=texture2D(tile,lay*vec2(.23,.14)+.41).a;
+          float bounce=.082+.021*max(0.,dot(N,normalize(vec3(-.5,.3,1.))));
+          vec3 shortHair=vec3(1.04,1.,.97)*(bounce+.089*tuft+.127*down);
+          rgb=mix(rgb,max(rgb,shortHair),crop);
+          contrast=mix(contrast,2.26,crop);
         #endif
         float remaining=(1.-mass)/max(.6,1.-.37*mass);
         vec3 body=mix(vec3(.063),rgb,remaining);
