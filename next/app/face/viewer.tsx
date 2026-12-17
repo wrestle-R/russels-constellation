@@ -14,6 +14,7 @@ import {
 import SceneLoading from "../../components/scene-loading";
 import type { mountPortrait } from "./sculpture";
 import { angles, angleLabel } from "./angles";
+import { isPortraitGlb } from "./glb";
 import { publishedModel } from "./model-url";
 import styles from "./viewer.module.css";
 
@@ -57,11 +58,15 @@ export default function Viewer() {
       let downloaded = false;
       try {
         const [response, module] = await Promise.all([
-          fetch(modelUrl, { signal: controller.signal }),
+          fetch(modelUrl, {
+            signal: controller.signal,
+            cache: attempt ? "reload" : "default",
+          }),
           import("./sculpture"),
         ]);
         if (!response.ok) throw Error("Model unavailable");
         const bytes = await response.arrayBuffer();
+        if (!isPortraitGlb(bytes)) throw Error("Incomplete model");
         downloaded = true;
         if (controller.signal.aborted) return;
         const model = await module.mountPortrait(
