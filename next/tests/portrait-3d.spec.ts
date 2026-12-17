@@ -1015,16 +1015,28 @@ test.describe("high-resolution reference comparison", () => {
     // ceiling. A single easy angle must not compensate for a poor profile.
     const averageError =
       results.reduce((sum, result) => sum + result.error, 0) / results.length;
-    expect(averageError).toBeLessThan(9);
     const meanNativeError =
       results.reduce((sum, result) => sum + result.nativeError, 0) /
       results.length;
-    expect(meanNativeError).toBeLessThan(20.5);
     const meanGrain =
       results.reduce((sum, result) => sum + result.grainRatio, 0) /
       results.length;
-    expect(meanGrain).toBeGreaterThan(0.7);
-    expect(meanGrain).toBeLessThan(1.3);
+    // Keep all measurements even when one of the averages fails first.
+    // A soft failure still fails the test and leaves the other views visible.
+    await testInfo.attach("study summary", {
+      body: JSON.stringify({
+        averageError,
+        meanNativeError,
+        meanGrain,
+        worstByError: [...results].sort((a, b) => b.error - a.error).slice(0, 5),
+        worstByNativeError: [...results].sort((a, b) => b.nativeError - a.nativeError).slice(0, 5),
+      }),
+      contentType: "application/json",
+    });
+    expect.soft(averageError, "mean 64px error").toBeLessThan(9);
+    expect.soft(meanNativeError, "mean 512px error").toBeLessThan(20.5);
+    expect.soft(meanGrain).toBeGreaterThan(0.7);
+    expect.soft(meanGrain).toBeLessThan(1.3);
     for (const result of results) {
       expect
         .soft(result.grainRatio, "grain in view " + result.id)
