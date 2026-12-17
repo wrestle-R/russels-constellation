@@ -89,6 +89,7 @@ export const stipple: typeof finish.stipple = (
   layers,
   size,
   density,
+  zoomFilter,
 ) => {
   const name = mesh.name;
   const hair = name === "Curls";
@@ -117,7 +118,7 @@ export const stipple: typeof finish.stipple = (
       ...(name === "Ear_cushions" ? { PAD: 1 } : {}),
       ...(name === "Stubble" ? { BEARD: 1 } : {}),
     },
-    uniforms: { tile: { value: tile }, layers, size, density },
+    uniforms: { tile: { value: tile }, layers, size, density, zoomFilter },
     vertexShader: `
       attribute vec4 _pigment, _fill, _bounce;
       #ifdef SKIN
@@ -247,6 +248,7 @@ export const stipple: typeof finish.stipple = (
     fragmentShader: `
       uniform sampler2D tile;
       uniform vec3 layers;
+      uniform float size, density, zoomFilter;
       varying vec3 local, axis, eyeDir, normalEye, tone;
       varying float mass;
       #ifdef SCALP
@@ -305,7 +307,39 @@ export const stipple: typeof finish.stipple = (
         vec3 weights=pow(abs(axis),vec3(4.));
         weights/=max(1.e-5,dot(weights,vec3(1.)));
         vec3 p=local*layers.x;
-        float field=mix(sampleGrain(p,weights),sampleGrain(p*1.414214,weights),layers.y);
+        float coarse=sampleGrain(p,weights);
+        float middle=sampleGrain(p*1.414214,weights);
+        float field=mix(coarse,middle,layers.y);
+        // On small screens the original particles enlarge before reaching
+        // the diameter limit. After that their spacing grows instead.
+        float inspection=max(smoothstep(.015,.28,zoomFilter),
+                             smoothstep(1.01,1.55,2.6*density/size));
+        if(inspection>0.){
+          // Crossfade into the next half-octave, leaving the coordinates
+          // of all three layers fixed to the object. The last two layers
+          // become the first two at the next zoom boundary.
+          float fine=sampleGrain(p*2.,weights);
+          #if defined(LENS) || defined(RIM)
+            float shift=.87;
+            float gain=.58;
+          #elif defined(AUDIO) && !defined(PAD)
+            float shift=.83;
+            float gain=.7;
+          #elif defined(BEARD) || defined(CURL) || defined(PAD)
+            float shift=.37;
+            float gain=.96;
+          #else
+            float shift=.69;
+            float gain=.91;
+          #endif
+          float share=inspection*shift;
+          field=mix(field,mix(middle,fine,layers.y),share);
+          // Both blends contain the middle layer. Account for that
+          // correlation so it doesn't pulse as a level passes halfway.
+          vec2 pair=vec2(1.-layers.y,layers.y);
+          vec3 combined=mix(vec3(pair,0.),vec3(0.,pair),share);
+          contrast*=mix(1.,gain,inspection)*sqrt(dot(pair,pair)/dot(combined,combined));
+        }
         float variation=(field-.15893)*layers.z*inversesqrt(max(.52,dot(weights,weights)));
         #ifdef SKIN
           // Keep the object-space grain readable where the camera sees
