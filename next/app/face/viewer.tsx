@@ -36,7 +36,7 @@ const stars = Array.from({ length: 120 }, (_, i) => {
   );
 });
 
-export default function Viewer() {
+export default function Viewer({ studio = false }: { studio?: boolean }) {
   if (modelUrl === publishedModel)
     preload(modelUrl, { as: "fetch", crossOrigin: "anonymous" });
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -58,12 +58,13 @@ export default function Viewer() {
     async function load() {
       let downloaded = false;
       try {
-        const [response, module] = await Promise.all([
+        const [response, module, surface] = await Promise.all([
           fetch(modelUrl, {
             signal: controller.signal,
             cache: attempt ? "reload" : "default",
           }),
           import("./sculpture"),
+          studio ? import("../face-v2/surface") : undefined,
         ]);
         if (!response.ok) throw Error("Model unavailable");
         const bytes = await response.arrayBuffer();
@@ -80,6 +81,7 @@ export default function Viewer() {
             setMagnified(active);
             setLimit(atLimit);
           },
+          surface,
         );
         if (controller.signal.aborted) {
           model.dispose();
@@ -107,7 +109,7 @@ export default function Viewer() {
       scene.current = null;
       document.removeEventListener("fullscreenchange", sync);
     };
-  }, [attempt]);
+  }, [attempt, studio]);
   const ready = status === "ready";
   useEffect(() => {
     if (ready && restoreFocus.current) {
