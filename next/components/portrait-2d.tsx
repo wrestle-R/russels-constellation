@@ -2,7 +2,11 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { createPortraitAudio } from "../lib/portrait-audio";
-import { dotCoverage, portraitDetail } from "../lib/portrait-detail";
+import {
+  dotCoverage,
+  portraitDetail,
+  portraitDisplayPositions,
+} from "../lib/portrait-detail";
 import { createPortraitHover } from "../lib/portrait-hover";
 import { stepHeadphones } from "../lib/portrait-motion";
 import {
@@ -215,10 +219,12 @@ export default function Portrait2D({
       const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
       camera.position.z = 2;
       geometry = new THREE.BufferGeometry();
-      geometry.setAttribute(
-        "position",
-        new THREE.Float32BufferAttribute(positions, 3),
+      const display = portraitDisplayPositions(
+        positions,
+        source.width,
+        source.height,
       );
+      geometry.setAttribute("position", new THREE.BufferAttribute(display, 3));
       geometry.setAttribute(
         "aColor",
         new THREE.Float32BufferAttribute(colors, 3),
@@ -459,7 +465,7 @@ export default function Portrait2D({
           positions[i * 3 + 1] < -0.207 &&
           positions[i * 3 + 1] > -0.29
         ) {
-          tonguePositions.push(positions[i * 3], positions[i * 3 + 1], 0);
+          tonguePositions.push(display[i * 3], display[i * 3 + 1], 0);
           tonguePaint.push(r, g, b);
           tongueSeeds.push(seeds[i]);
           tongueWords.push(wordPositions[i * 3], wordPositions[i * 3 + 1], 0);

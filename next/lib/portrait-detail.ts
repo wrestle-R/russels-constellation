@@ -1,3 +1,29 @@
+// portrait.bin scatters dots over the first 1.4 pixels of each 2.1px cell.
+// The empty strips between cells form a grid as the portrait scales. Spread
+// each offset across the full pitch, keeping the original centre of mass.
+function spreadOffset(pixel: number) {
+  const pitch = 2.1;
+  const centre = 0.7 + pitch * Math.round((pixel - 0.7) / pitch);
+  return (pixel - centre) * 0.5;
+}
+
+export function portraitDisplayPositions(
+  positions: Float32Array,
+  width: number,
+  height: number,
+) {
+  // Only move the rendered dots. Song assignments, local colour and headset
+  // groups still use the original source coordinates.
+  const display = positions.slice();
+  for (let i = 0; i < display.length; i += 3) {
+    const x = positions[i] * height + width / 2;
+    const y = (0.5 - positions[i + 1]) * height;
+    display[i] += spreadOffset(x) / height;
+    display[i + 1] -= spreadOffset(y) / height;
+  }
+  return display;
+}
+
 // Find the local diffuse tone in the original portrait, before any expression
 // or motion. Weight only occupied samples so gaps around curls and the frame
 // don't turn into bright outlines against the background.
