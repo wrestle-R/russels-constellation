@@ -94,6 +94,7 @@ export function stipple(
   layers: THREE.IUniform<THREE.Vector3>,
   size: THREE.IUniform<number>,
   density: THREE.IUniform<number>,
+  zoomFilter: THREE.IUniform<number>,
   pass: DiagnosticPass = null,
 ) {
   const curl = mesh.name === "Curls",
@@ -120,6 +121,7 @@ export function stipple(
       layers,
       size,
       density,
+      zoomFilter,
       audio: { value: Number(audio) },
       frame: { value: Number(glasses && !lens) },
       skin: { value: mesh.name === "Head" ? 1 : 0 },
@@ -693,7 +695,7 @@ export function stipple(
         varying vec3 sourceLight;
       #endif
       uniform sampler2D tile;
-      uniform float grain, size, density, frame, lens, audio;
+      uniform float grain, size, density, frame, lens, audio, zoomFilter;
       uniform vec3 layers;
 
       ${skinResponse}
@@ -1011,6 +1013,14 @@ export function stipple(
             gl_FragColor.rgb+=fillLight*faceLight*sourceLight;
           #endif
           gl_FragColor.rgb=finishSkin(gl_FragColor.rgb,q);
+        #endif
+        #if defined(SCALP) || defined(BEARD)
+          // The fine grain takes over as the source samples separate.
+          // Return some of its contrast to the local diffuse tone instead
+          // of darkening gaps or changing the diameter of the source dots.
+          float resolvedGrain=1.-(1.-zoomFilter)*(1.-.16*separated);
+          vec3 diffuseTone=mix(ink,vec3(.063),cover);
+          gl_FragColor.rgb=mix(gl_FragColor.rgb,diffuseTone,solid*resolvedGrain);
         #endif
         ${pass === "constant" ? "gl_FragColor.rgb=vec3(.063);" : ""}
         ${pass === "solid" ? "gl_FragColor=vec4(vec3(.5),1.);" : ""}

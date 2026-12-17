@@ -66,7 +66,8 @@ export async function mountPortrait(
   const tile = grainTile();
   const layers = { value: new THREE.Vector3() };
   const size = { value: 1 },
-    density = { value: 1 };
+    density = { value: 1 },
+    zoomFilter = { value: 0 };
   let pixelsPerGrain = 1;
   let uprightScale = 1,
     framing = 1,
@@ -81,7 +82,7 @@ export async function mountPortrait(
       : null;
   for (const mesh of meshes) {
     (mesh.material as THREE.Material).dispose();
-    mesh.material = stipple(mesh, tile, layers, size, density, pass);
+    mesh.material = stipple(mesh, tile, layers, size, density, zoomFilter, pass);
   }
   const cloud = samples && createParticles(samples, size, density, pass);
   if (cloud) {
@@ -265,6 +266,14 @@ export async function mountPortrait(
       0.8 * renderer.getPixelRatio(),
       limit,
     );
+    // Enlarging a tiny fleck increases its area before the diameter cap
+    // takes effect. Preserve the original texture contrast through that
+    // transition. Use the fitted scale so preset framing cannot pulse it.
+    const pixelRatio = renderer.getPixelRatio();
+    const fittedSize = Math.max(0.8 * pixelRatio, pitch * 2.6);
+    const enlargedSize = Math.min(pitch * 2.6 * camera.zoom, 1.6 * pixelRatio);
+    const areaGain = 1 - (fittedSize / enlargedSize) ** 2;
+    zoomFilter.value = THREE.MathUtils.clamp(areaGain, 0, 0.28);
     renderer.render(scene, camera);
     if (moving) requestRender();
   }
