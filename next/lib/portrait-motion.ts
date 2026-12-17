@@ -30,3 +30,16 @@ export function stepHeadphones(
     velocity: (velocity - omega * step) * decay,
   };
 }
+
+// Preserve pixel precision on trackpads. Match the portrait tour's
+// approximate three lines or one page per mouse notch.
+export function portraitWheelScale(mode: number) {
+  switch (mode) {
+    case 1:
+      return 32;
+    case 2:
+      return 100;
+    default:
+      return 1;
+  }
+}

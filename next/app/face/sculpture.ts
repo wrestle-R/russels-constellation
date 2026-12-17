@@ -1,3 +1,4 @@
+import { portraitWheelScale } from "../../lib/portrait-motion";
 import { createParticles, portraitDistance as distance } from "./particles";
 import studyAngles from "./cameras.json";
 import { grainTile, stipple, grainSpacing } from "./stipple";
@@ -496,7 +497,7 @@ export async function mountPortrait(
   }
   function wheel(e: WheelEvent) {
     e.preventDefault();
-    const scale = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 100 : 1;
+    const scale = portraitWheelScale(e.deltaMode);
     const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
     const steps = ((horizontal ? e.deltaX : e.deltaY) * scale) / 100;
     if (!steps) return;

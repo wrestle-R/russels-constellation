@@ -8,7 +8,7 @@ import {
   portraitDisplayPositions,
 } from "../lib/portrait-detail";
 import { createPortraitHover } from "../lib/portrait-hover";
-import { stepHeadphones } from "../lib/portrait-motion";
+import { portraitWheelScale, stepHeadphones } from "../lib/portrait-motion";
 import {
   isGlimpseOfUs,
   isRomanticPortraitSong,
@@ -874,7 +874,7 @@ export default function Portrait2D({
         event.preventDefault();
         clearSong();
         targetZoom = THREE.MathUtils.clamp(
-          targetZoom * Math.exp(-event.deltaY * 0.001),
+          targetZoom * Math.exp(-event.deltaY * portraitWheelScale(event.deltaMode) * 0.001),
           0.65,
           1.6,
         );
