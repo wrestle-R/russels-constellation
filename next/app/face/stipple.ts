@@ -827,7 +827,10 @@ export function stipple(
           intensity*=1.-.31*packedDots;
         #endif
         #ifdef STRAND_LIGHTING
-          intensity*=1.16;
+          // At high pixel density the directional strand highlights
+          // already separate neighbouring curls. Avoid doubling their
+          // contrast with the independent dot pattern.
+          intensity*=mix(1.16,.94,wide*(1.-separated));
         #endif
         dotMask*=1.+(.37-.15*wide)*(1.-separated)*smoothstep(.18,.63,cover);
         vec3 colour=ink*(level+grain*intensity*dotMask)*vec3(.991,1.002,1.027);
