@@ -67,3 +67,33 @@ test("zoomed 2D grain stays distinct without horizontal or vertical bands", asyn
   expect(grain).toBeGreaterThan(20);
   expect(stripes).toBeLessThan(10);
 });
+
+test.describe("high-density phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+
+  test("2D preserves native resolution and framing across orientation changes", async ({ page }) => {
+    await page.goto("/2D");
+    const canvas = page.locator(".portrait-2d canvas");
+    await expect(canvas).toBeVisible();
+    const scale = () =>
+      canvas.evaluate((node: HTMLCanvasElement) => [
+        node.width / node.clientWidth,
+        node.height / node.clientHeight,
+      ]);
+    await expect.poll(scale).toEqual([2, 2]);
+    const portrait = page.locator(".portrait-2d");
+    const width = () => portrait.evaluate((node) =>
+      parseFloat(getComputedStyle(node).getPropertyValue("--mouth-width")),
+    );
+    await expect.poll(width).toBeGreaterThan(0);
+    const initial = await width();
+    await portrait.dispatchEvent("wheel", { deltaY: -1000 });
+    await expect.poll(async () => (await width()) / initial).toBeCloseTo(1.6, 3);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect.poll(width).toBeLessThan(initial * 1.55);
+    await expect.poll(scale).toEqual([2, 2]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(async () => (await width()) / initial).toBeCloseTo(1.6, 3);
+    await expect.poll(scale).toEqual([2, 2]);
+  });
+});
