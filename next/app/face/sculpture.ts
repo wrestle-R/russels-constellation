@@ -420,6 +420,11 @@ export async function mountPortrait(
     );
     return a.distanceTo(b);
   }
+  function anchorPinch(span: number) {
+    pinchSpan = span;
+    pinchZoom = zoom;
+    pinchAnchor.subVectors(pinchMidpoint, panTarget);
+  }
   const rotation = new THREE.Quaternion();
   function turn(dx: number, dy: number) {
     const angle = Math.hypot(dx, dy);
@@ -446,11 +451,7 @@ export async function mountPortrait(
     if (e.pointerType === "touch") stage.dataset.touching = "";
     canvas.setPointerCapture(e.pointerId);
     contacts.set(e.pointerId, new THREE.Vector2(e.clientX, e.clientY));
-    if (contacts.size === 2) {
-      pinchSpan = measurePinch();
-      pinchZoom = zoom;
-      pinchAnchor.subVectors(pinchMidpoint, panTarget);
-    }
+    if (contacts.size === 2) anchorPinch(measurePinch());
   }
   function move(e: PointerEvent) {
     const p = contacts.get(e.pointerId);
@@ -464,7 +465,12 @@ export async function mountPortrait(
     } else {
       p.set(e.clientX, e.clientY);
       const span = measurePinch();
-      if (!pinchSpan) return;
+      // Two contacts can initially report the same pixel. Wait for a
+      // usable baseline instead of locking out the entire gesture.
+      if (pinchSpan < 1) {
+        if (span >= 1) anchorPinch(span);
+        return;
+      }
       setZoom((pinchZoom * span) / pinchSpan);
       const scale = zoom / pinchZoom;
       setPan(
