@@ -1059,7 +1059,7 @@ for (const [width, height] of [
 ]) {
   test(`3D preserves fine 2D particle detail through zoom at ${width}×${height}`, async ({
     page,
-  }) => {
+  }, testInfo) => {
     await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
     await page.setViewportSize({ width, height });
 
@@ -1100,11 +1100,20 @@ for (const [width, height] of [
     await expect(page.locator(".portrait-2d canvas").first()).toBeVisible();
     await expect(page.locator(".scene-loading")).toHaveCount(0);
     const reference = await detail(".portrait-2d canvas");
+    await testInfo.attach("2D reference detail", {
+      body: JSON.stringify({ width, height, reference }),
+      contentType: "application/json",
+    });
     expect(reference).toBeGreaterThan(25);
     await open(page);
     for (let step = 0; step <= 5; step++) {
       if (step) await page.getByLabel("Zoom in", { exact: true }).click();
-      const ratio = (await detail("[data-portrait-frame]")) / reference;
+      const measured = await detail("[data-portrait-frame]");
+      const ratio = measured / reference;
+      await testInfo.attach(`3D zoom step ${step}`, {
+        body: JSON.stringify({ step, measured, reference, ratio }),
+        contentType: "application/json",
+      });
       expect(ratio, "particle contrast at zoom step " + step).toBeGreaterThan(
         0.74,
       );
@@ -1126,7 +1135,7 @@ for (const density of [1, 2]) {
 
     test("the front matches the original glasses, expression and colours", async ({
       page,
-    }) => {
+    }, testInfo) => {
       await page.goto("/2D");
       await expect(
         page.getByRole("link", { name: "3D", exact: true }),
@@ -1203,6 +1212,12 @@ for (const density of [1, 2]) {
         },
         [reference, actual].map((image) => image.toString("base64")),
       );
+      await testInfo.attach("2D reference", { body: reference, contentType: "image/png" });
+      await testInfo.attach("3D front", { body: actual, contentType: "image/png" });
+      await testInfo.attach("front regions", {
+        body: JSON.stringify({ density, stats }),
+        contentType: "application/json",
+      });
       for (const [name, score] of Object.entries(stats)) {
         expect.soft(score.error, name).toBeLessThan(7);
         expect.soft(score.correlation, name).toBeGreaterThan(0.9);
