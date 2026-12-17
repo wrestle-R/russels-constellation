@@ -48,6 +48,7 @@ export default function Viewer() {
   const [full, setFull] = useState(false);
   const [canExpand, setCanExpand] = useState(false);
   const [status, setStatus] = useState("loading");
+  const restoreFocus = useRef(false);
   const [attempt, retry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -108,6 +109,13 @@ export default function Viewer() {
     };
   }, [attempt]);
   const ready = status === "ready";
+  useEffect(() => {
+    if (ready && restoreFocus.current) {
+      restoreFocus.current = false;
+      if (document.activeElement === document.body)
+        canvas.current?.focus({ preventScroll: true });
+    }
+  }, [ready]);
   return (
     <div className="constellation-app">
       <header className="topbar">
@@ -247,7 +255,8 @@ export default function Viewer() {
             {status}
             <button
               className="portrait-toggle"
-              onClick={() => {
+              onClick={(event) => {
+                restoreFocus.current = event.detail === 0;
                 setStatus("loading");
                 retry((a) => a + 1);
               }}

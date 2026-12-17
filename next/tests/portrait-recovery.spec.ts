@@ -24,7 +24,8 @@ test("retry recovers when the 3D model URL returns an HTML page", async ({ page 
     "portrait couldn’t download",
   );
   await page.unroute(asset);
-  await page.getByRole("button", { name: "Retry" }).click();
+  await page.getByRole("button", { name: "Retry" }).press("Enter");
+  await expect(page.locator("canvas")).toBeFocused();
   await expect(page.getByLabel("Portrait angle")).toHaveValue("2");
 });
 
