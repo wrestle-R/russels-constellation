@@ -568,7 +568,9 @@ export async function mountPortrait(
       event.ctrlKey
     )
       return;
-    // The native select and focused buttons own their keyboard controls.
+    // Native type-ahead includes R and 0, both reset shortcuts on canvas.
+    if (event.target instanceof HTMLSelectElement || event.isComposing) return;
+    // Focused buttons still own arrows and Space.
     if (
       event.target !== canvas &&
       event.target !== document.body &&

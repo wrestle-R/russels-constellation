@@ -19,3 +19,20 @@ test("2D wheel units give the same magnification and reverse cleanly", async ({ 
     await expect.poll(width).toBeCloseTo(initial, 3);
   }
 });
+
+test("view picker type-ahead cannot reset the camera", async ({ page }) => {
+  await page.goto("/face");
+  const menu = page.getByLabel("Portrait angle");
+  await menu.selectOption("19");
+  await expect(menu).toHaveValue("19");
+  for (const key of ["r", "0", "R"]) {
+    const consumed = await menu.evaluate((node, key) =>
+      !node.dispatchEvent(new KeyboardEvent("keydown", {
+        key, bubbles: true, cancelable: true,
+      })), key);
+    expect(consumed).toBe(false);
+  }
+  await expect(menu).toHaveValue("19");
+  await page.locator("canvas").press("r");
+  await expect(menu).toHaveValue("2");
+});
