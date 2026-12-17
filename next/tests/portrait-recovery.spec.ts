@@ -27,3 +27,25 @@ test("retry recovers when the 3D model URL returns an HTML page", async ({ page 
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(page.getByLabel("Portrait angle")).toHaveValue("2");
 });
+
+for (const file of ["portrait.bin", "portrait-expressions.bin"]) {
+  test(`a short ${file} response can be retried without reloading`, async ({ page }) => {
+    const path = "**/" + file;
+    const downloads: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/" + file)) downloads.push(request.url());
+    });
+    await page.route(path, (route) =>
+      route.fulfill({ status: 200, body: Buffer.from([0, 1, 2]) }),
+    );
+    await page.goto("/2D");
+    const retry = page.getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible();
+    const before = downloads.length;
+    await page.unroute(path);
+    await retry.click();
+    await expect(page.locator(".portrait-2d canvas")).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    expect(downloads.length).toBeGreaterThan(before);
+  });
+}
