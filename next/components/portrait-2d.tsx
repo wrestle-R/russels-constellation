@@ -20,8 +20,10 @@ import type { MapNode } from "../lib/constellation";
 import type { SceneCommand } from "./constellation";
 
 let portraitBytes: Promise<ArrayBuffer> | undefined;
-function loadPortraitBytes() {
-  return (portraitBytes ??= fetch("/portrait.bin")
+function loadPortraitBytes(retry: boolean) {
+  return (portraitBytes ??= fetch("/portrait.bin", {
+    cache: retry ? "reload" : "default",
+  })
     .then((response) => {
       if (!response.ok) throw Error("Portrait unavailable");
       return response.arrayBuffer();
@@ -33,8 +35,10 @@ function loadPortraitBytes() {
 }
 
 let expressionBytes: Promise<ArrayBuffer> | undefined;
-function loadExpressionBytes() {
-  return (expressionBytes ??= fetch("/portrait-expressions.bin")
+function loadExpressionBytes(retry: boolean) {
+  return (expressionBytes ??= fetch("/portrait-expressions.bin", {
+    cache: retry ? "reload" : "default",
+  })
     .then((response) => {
       if (!response.ok) throw Error("Portrait expressions unavailable");
       return response.arrayBuffer();
@@ -103,11 +107,16 @@ export default function Portrait2D({
     onReady(false);
     async function start() {
       const [buffer, expressions] = await Promise.all([
-        loadPortraitBytes(),
-        loadExpressionBytes(),
+        loadPortraitBytes(attempt > 0),
+        loadExpressionBytes(attempt > 0),
       ]);
       if (!alive) return;
-      if (buffer.byteLength < 12) throw Error("Invalid portrait data");
+      // A successful HTTP response may still contain incomplete bytes.
+      // Drop the failed promise so Retry can fetch a fresh copy.
+      if (buffer.byteLength < 12) {
+        portraitBytes = undefined;
+        throw Error("Invalid portrait data");
+      }
       const view = new DataView(buffer);
       const source = {
         width: view.getUint32(0, true),
@@ -117,9 +126,12 @@ export default function Portrait2D({
       if (
         !source.width ||
         !source.height ||
+        !count ||
         buffer.byteLength !== 12 + count * 8
-      )
+      ) {
+        portraitBytes = undefined;
         throw Error("Invalid portrait data");
+      }
       const positions = new Float32Array(count * 3),
         colors = new Float32Array(count * 3),
         seeds = new Float32Array(count);
@@ -136,8 +148,10 @@ export default function Portrait2D({
       if (
         expressions.byteLength !== 8 + count * 9 ||
         new TextDecoder().decode(expressions.slice(0, 4)) !== "RDPX"
-      )
+      ) {
+        expressionBytes = undefined;
         throw Error("Invalid expression data");
+      }
       const expression = new Uint8Array(expressions);
       const tongueColors = new Float32Array(count * 4),
         bareColors = new Float32Array(count * 4),
