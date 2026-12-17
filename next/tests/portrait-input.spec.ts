@@ -36,3 +36,28 @@ test("view picker type-ahead cannot reset the camera", async ({ page }) => {
   await page.locator("canvas").press("r");
   await expect(menu).toHaveValue("2");
 });
+
+test.describe("phone gestures", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("a pinch can start with both contacts on one pixel", async ({ page }) => {
+    await page.goto("/face");
+    const zoomIn = page.getByRole("button", { name: "Zoom in" });
+    await expect(zoomIn).toBeEnabled();
+    const touch = await page.context().newCDPSession(page);
+    for (const span of [0, 20, 50, 100]) {
+      await touch.send("Input.dispatchTouchEvent", {
+        type: span ? "touchMove" : "touchStart",
+        touchPoints: [
+          { x: 180, y: 400, id: 1 },
+          { x: 180 + span, y: 400, id: 2 },
+        ],
+      });
+    }
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect(zoomIn).toBeDisabled();
+    await page.getByLabel("Reset view").tap();
+    await expect(zoomIn).toBeEnabled();
+    await touch.detach();
+  });
+});
