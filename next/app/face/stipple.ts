@@ -171,7 +171,7 @@ export function stipple(
         #endif
         return p;
       }
-      varying float cover;
+      varying float cover, sampleBlend;
       varying vec3 pos, weights, ink;
       varying vec2 plane;
       #ifdef AMBER_LENS
@@ -333,7 +333,9 @@ export function stipple(
         plane=(modelViewMatrix*vec4(pos,0.)).xy;
         weights=abs(normal);
         cover=0.;
+        sampleBlend=0.;
         #ifdef SURFACE_SAMPLES
+          sampleBlend=sampleWeight(position,V);
           vec2 factor=contribution(normal,normalMatrix*normal,V,position);
           float opticalWindow=lens*eyeWindow(position/.0002);
           cover=_pigment.a*factor.x*(1.-.94*opticalWindow);
@@ -685,7 +687,7 @@ export function stipple(
         gl_Position=projectionMatrix*eye;
       }`,
     fragmentShader: `
-      varying float cover;
+      varying float cover, sampleBlend;
       varying vec3 pos, weights, ink;
       varying vec2 plane;
       #ifdef AMBER_LENS
@@ -1025,6 +1027,9 @@ export function stipple(
           vec3 diffuseTone=mix(ink,vec3(.063),cover);
           gl_FragColor.rgb=mix(gl_FragColor.rgb,diffuseTone,solid*resolvedGrain);
         #endif
+        // Replace the underlying grain only where the attached samples
+        // carry the source image. Keep writing depth behind the glasses.
+        gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.063),sampleBlend);
         ${pass === "constant" ? "gl_FragColor.rgb=vec3(.063);" : ""}
         ${pass === "solid" ? "gl_FragColor=vec4(vec3(.5),1.);" : ""}
         ${pass === "unlit" ? "gl_FragColor.rgb=mix(ink,vec3(.063),cover);" : ""}

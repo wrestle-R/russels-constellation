@@ -1,4 +1,5 @@
 import {
+  dotCoverage,
   portraitDetail,
   portraitDisplayPositions,
 } from "../../lib/portrait-detail";
@@ -57,7 +58,22 @@ export const pigmentShader = `
 // samples is compressed or stretched, integrate part of its energy into
 // the finer, surface-locked grains. The result is (coverage, opacity).
 export const coverageShader = `
-      uniform float size, density;
+      uniform float size, density, zoomFilter;
+      // The original sampling grid is reliable until its rays diverge from
+      // the camera or zoom separates the dots beyond their native footprint.
+      float sampleWeight(vec3 p, vec3 V) {
+        vec3 ray=normalize(vec3(0.,0.,${portraitDistance})-p);
+        float drift=length(V*normalMatrix-ray);
+        // Keep the sculpted brow light and the silhouette. The source
+        // carries the expression and glasses, not the overhead reflection.
+        vec3 q=p/.0002;
+        float face=(1.-smoothstep(94.,132.,q.y))*smoothstep(-585.,-449.,q.y)*
+          (1.-smoothstep(317.,410.,abs(q.x)))*smoothstep(-85.,89.,q.z);
+        float ratio=2.6*density/size;
+        float resolved=smoothstep(.72,.98,ratio)*(1.-smoothstep(1.,1.42,ratio));
+        return face*resolved*(1.-smoothstep(0.,.36,drift))*
+          (1.-smoothstep(.0,.28,zoomFilter));
+      }
       float widePoint() { return smoothstep(1.6,2.6,size); }
       // Folded or compressed particles are integrated by the material.
       vec2 contribution(vec3 n,vec3 N,vec3 V,vec3 p){
@@ -145,6 +161,7 @@ export function createParticles(
   data: ArrayBuffer,
   size: THREE.IUniform<number>,
   density: THREE.IUniform<number>,
+  zoomFilter: THREE.IUniform<number>,
   pass: DiagnosticPass = null,
 ) {
   const geometry = particleGeometry(data);
@@ -152,9 +169,11 @@ export function createParticles(
     transparent: true,
     depthTest: true,
     depthWrite: false,
-    uniforms: { size, density },
+    uniforms: { size, density, zoomFilter },
     vertexShader: `
       attribute vec4 surface, pigment;
+      attribute vec3 detail;
+      varying float nativeWeight;
       varying vec3 shade;
       varying float opacity, diameter, extent, soft, core;
       varying vec2 fleckOffset;
@@ -171,8 +190,10 @@ export function createParticles(
         float keep=step(pigment.a,.85+max(0.,value-.45)*.18);
         opacity=keep*contribution(n,N,v,position).y;
         opacity*=1.-.94*eyeWindow(position/.0002);
+        nativeWeight=sampleWeight(position,v);
+        eye.xyz+=mat3(modelViewMatrix)*vec3(detail.xy,0.)*nativeWeight;
         gl_Position=projectionMatrix*eye;
-        if(opacity<.001){gl_Position.z=2.*gl_Position.w;gl_PointSize=1.;return;}
+        if(max(opacity,keep*nativeWeight)<.001){gl_Position.z=2.*gl_Position.w;gl_PointSize=1.;return;}
         // A fraction of a millimetre of depth bias lets the dot's edge
         // clear its own triangle while the frame still hides the eye.
         gl_Position.z-=.00055*gl_Position.w;
@@ -197,7 +218,6 @@ export function createParticles(
         diameter*=sqrt(aperture)*(1.+magnified*mix(.024,-.03,soft));
         opacity/=aperture;
         extent=max(2.,diameter*(1.+.16*soft))+2.*max(abs(fleckOffset.x),abs(fleckOffset.y));
-        gl_PointSize=extent;
         shade=pow(pigment.rgb,vec3(.9))*1.3;
         // Preserve the original highlight tint before display clipping.
         float hot=smoothstep(.86,1.26,shade.r)*smoothstep(.065,.22,shade.r-shade.b);
@@ -281,11 +301,22 @@ export function createParticles(
           smoothstep(252.,324.,q.z)*(1.-smoothstep(305.,345.,abs(q.x-7.)));
         opacity*=mix(${pointShare},1.,rim*(1.-smoothstep(419.,448.,q.z)));
         shade=finishSkin(shade,q);
+        shade=mix(shade,pow(pigment.rgb*detail.z,vec3(.9))*1.3,nativeWeight);
+        opacity=mix(opacity,keep,nativeWeight);
+        // Resolve bright, oversampled flecks over a wider footprint. Keep
+        // integrated opacity stable as the sprite spans more pixels.
+        float spread=1.+.36*nativeWeight*smoothstep(1.7,2.4,size);
+        diameter=mix(diameter,size*(.85+pigment.a*.25),nativeWeight)*spread;
+        opacity/=spread*spread;
+        fleckOffset*=1.-nativeWeight;
+        extent=mix(extent,max(2.,diameter),nativeWeight);
+        gl_PointSize=extent;
         ${pass === "constant" ? "shade=vec3(1.);" : pass === "unlit" ? "shade=pigment.rgb;" : ""}
       }`,
     fragmentShader: `
       varying vec3 shade;
-      varying float opacity, diameter, extent, soft, core;
+      varying float opacity, nativeWeight, extent, soft, core;
+      ${dotCoverage}
       varying vec2 fleckOffset;
       void main() {
         if(opacity<.001)discard;
@@ -299,7 +330,7 @@ export function createParticles(
         float radius=0.89*clamp(sqrt(diameter/1.55),.90,1.12)*(1.-.30*core);
         float w=max(0.,1.-dot(delta,delta)/(radius*radius));
         float integrated=w*w*(.62+.38*w)*diameter*diameter*0.31582/(radius*radius);
-        gl_FragColor=vec4(shade,mix(sprite,integrated,aa)*opacity*(1.-.109*soft));
+        gl_FragColor=vec4(shade,mix(mix(sprite,integrated,aa)*(1.-.109*soft),coverage(),nativeWeight)*opacity);
       }`,
   });
   return new THREE.Points(geometry, material);

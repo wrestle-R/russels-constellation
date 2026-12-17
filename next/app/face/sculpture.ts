@@ -85,7 +85,7 @@ export async function mountPortrait(
     (mesh.material as THREE.Material).dispose();
     mesh.material = stipple(mesh, tile, layers, size, density, zoomFilter, pass);
   }
-  const cloud = samples && createParticles(samples, size, density, pass);
+  const cloud = samples && createParticles(samples, size, density, zoomFilter, pass);
   if (cloud) {
     // Draw the attached dots after the amber glass has written its depth.
     cloud.visible = pass !== "solid";
