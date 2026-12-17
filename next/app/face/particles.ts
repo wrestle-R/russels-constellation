@@ -1,3 +1,7 @@
+import {
+  portraitDetail,
+  portraitDisplayPositions,
+} from "../../lib/portrait-detail";
 import * as THREE from "three";
 
 export const portraitDistance = 2.7;
@@ -98,12 +102,7 @@ export const skinResponse = `
       }
 `;
 
-export function createParticles(
-  data: ArrayBuffer,
-  size: THREE.IUniform<number>,
-  density: THREE.IUniform<number>,
-  pass: DiagnosticPass = null,
-) {
+export function particleGeometry(data: ArrayBuffer) {
   // The optional particle buffer in the glTF scene contains positions in
   // metres, packed normals with sampling phase, and sRGB + seed.
   const n = data.byteLength / 20;
@@ -112,10 +111,43 @@ export function createParticles(
   const xyz = new Float32Array(data, 0, 3 * n);
   const norm = new Int8Array(data, 12 * n, 4 * n);
   const col = new Uint8Array(data, 16 * n, 4 * n);
+  // Recover the source coordinates used by portrait_surface.py. Apply the
+  // same sub-cell distribution and local contrast as the flat portrait,
+  // then bind those offsets back to the sample depth on the rotating head.
+  const positions = new Float32Array(3 * n);
+  const colors = new Float32Array(3 * n);
+  const span = 0.0002 * 1395 * 0.96;
+  for (let i = 0; i < n; i++) {
+    const j = 3 * i;
+    const scale = span * (1 - xyz[j + 2] / portraitDistance);
+    positions[j] = xyz[j] / scale;
+    positions[j + 1] = xyz[j + 1] / scale;
+    for (let c = 0; c < 3; c++) colors[j + c] = col[4 * i + c] / 255;
+  }
+  const display = portraitDisplayPositions(positions, 1230, 1278);
+  const gain = portraitDetail(positions, colors, 1230, 1278);
+  for (let i = 0; i < n; i++) {
+    const j = 3 * i;
+    const scale = span * (1 - xyz[j + 2] / portraitDistance);
+    display[j] = (display[j] - positions[j]) * scale;
+    display[j + 1] = (display[j + 1] - positions[j + 1]) * scale;
+    display[j + 2] = gain[i];
+  }
   const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("detail", new THREE.BufferAttribute(display, 3));
   geometry.setAttribute("position", new THREE.BufferAttribute(xyz, 3));
   geometry.setAttribute("surface", new THREE.BufferAttribute(norm, 4, true));
   geometry.setAttribute("pigment", new THREE.BufferAttribute(col, 4, true));
+  return geometry;
+}
+
+export function createParticles(
+  data: ArrayBuffer,
+  size: THREE.IUniform<number>,
+  density: THREE.IUniform<number>,
+  pass: DiagnosticPass = null,
+) {
+  const geometry = particleGeometry(data);
   const material = new THREE.ShaderMaterial({
     transparent: true,
     depthTest: true,
