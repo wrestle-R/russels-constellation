@@ -822,6 +822,10 @@ export function stipple(
           // Recover the grain between projected samples as the cheek turns.
           float exposed=smoothstep(.68,1.33,pos.z)*(1.-smoothstep(.32,1.,cover));
           intensity*=1.+.14*exposed*wide*(1.-separated)+.25*baseEdge;
+          // The projected dots and surface grain are independent. Recover
+          // contrast lost when both contribute to the same skin patch.
+          float sharedGrain=sampleBlend*(1.-sampleBlend);
+          intensity*=inversesqrt(1.-1.55*sharedGrain*exposed);
         #endif
         #if defined(SCALP) || defined(BEARD)
           // The extra diffuse coverage would otherwise wash the stipple
