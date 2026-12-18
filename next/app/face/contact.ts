@@ -1,9 +1,10 @@
 import { MathUtils, type BufferGeometry } from "three";
 
-// The frontal fit includes frame shadows in the Head's colour. Reconstruct the broad shadow along the skin
+// The frontal fit includes frame shadows in both the Head's colour and
+// its directional lighting. Reconstruct the broad shadow along the skin
 // before rendering grain, leaving the glasses and their depth untouched.
 export function restoreContactColor(geometry: BufferGeometry) {
-  const { position, color, _pigment: photo } = geometry.attributes;
+  const { position, color, _pigment: photo, _fill, _bounce } = geometry.attributes;
   const index = geometry.index?.array;
   if (!index || !photo || !color) return;
 
@@ -66,6 +67,21 @@ export function restoreContactColor(geometry: BufferGeometry) {
       const base = color.getComponent(i, c) ** 0.4545;
       const value = MathUtils.lerp(base, field[i], mix[i]);
       color.setComponent(i, c, value ** (1 / 0.4545));
+    }
+  }
+
+  // Filter the signed lighting coefficients in their linear domain.
+  // Leave the renderer's analytic contact shadow in place and retain
+  // part of the broad fitted response as the light moves over the skin.
+  for (const light of [_fill, _bounce]) {
+    if (!light) continue;
+    for (let c = 0; c < light.itemSize; c++) {
+      for (let i = 0; i < position.count; i++) field[i] = light.getComponent(i, c);
+      diffuse(12);
+      for (const i of active) {
+        const value = MathUtils.lerp(light.getComponent(i, c), 0.6 * field[i], mix[i]);
+        light.setComponent(i, c, value);
+      }
     }
   }
 }
