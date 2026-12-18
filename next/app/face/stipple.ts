@@ -1038,6 +1038,12 @@ export function stipple(
             smoothstep(177.,302.,q.z)*smoothstep(57.,116.,-q.y)*
             (1.-smoothstep(200.,269.,-q.y));
           float portraitSkin=max(nosePlane,cheekPlane);
+          vec3 skinRGB=gl_FragColor.rgb;
+          // Stop changing diffuse gain when the projected sample blend
+          // finishes. The grain can still change scale beyond this point.
+          float resolvedSkin=smoothstep(1.,1.42,2.6*density/size);
+          skinRGB*=1.-(.105*cheekPlane+.045*nosePlane)*(1.-.66*resolvedSkin);
+
           // sampleBlend is the interpolation of the two dot styles, not
           // the area they cover. After the diameter cap, dot coverage
           // declines with inverse projected area. Leave the uncovered
@@ -1047,7 +1053,7 @@ export function stipple(
           float area=sampleBlend*footprint*footprint;
           float missing=sampleBlend-area+.32*transition*nosePlane;
           float coveredArea=max(0.,sampleBlend-portraitSkin*missing);
-          gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.063),coveredArea);
+          gl_FragColor.rgb=mix(skinRGB,vec3(.063),coveredArea);
         #else
         // Replace the underlying grain only where the attached samples
         // carry the source image. Keep writing depth behind the glasses.
