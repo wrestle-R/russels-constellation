@@ -717,7 +717,15 @@ export function stipple(
         float conf=(1.-smoothstep(2.7,5.8,skew))*smoothstep(.008,.10,field.r);
         float dotValue=field.r*exp(clamp(-17.*corr,-2.5,1.55)*conf*0.900);
         float engraved=smoothstep(.9,1.8,density*2.6/size);
+        #ifdef SCALP
+          // Use the round impression on exposed skin when the secondary
+          // elongated impression would connect neighbouring dot centres.
+          float faceGrain=smoothstep(.55,1.2,pos.z)*smoothstep(-1.1,-.72,pos.y)*
+            (1.-smoothstep(1.,1.4,pos.y));
+          return mix(dotValue,field.a,mix(.085+.072*engraved,0.,engraved*faceGrain));
+        #else
         return mix(dotValue,field.a,.085+.072*engraved);
+        #endif
       }
       float points(vec3 p, vec3 w) {
         // Preserve bright centres while still filtering oblique surfaces.
