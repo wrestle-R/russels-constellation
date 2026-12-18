@@ -1029,9 +1029,30 @@ export function stipple(
           vec3 diffuseTone=mix(ink,vec3(.063),cover);
           gl_FragColor.rgb=mix(gl_FragColor.rgb,diffuseTone,solid*resolvedGrain);
         #endif
+        #if defined(SCALP) && defined(SURFACE_SAMPLES)
+          float nosePlane=smoothstep(349.,435.,q.z)*
+            (1.-smoothstep(29.,94.,abs(q.x-7.)))*
+            (1.-smoothstep(142.,201.,-q.y));
+          float cheekPlane=smoothstep(50.,112.,abs(q.x-7.))*
+            (1.-smoothstep(238.,318.,abs(q.x-7.)))*
+            smoothstep(177.,302.,q.z)*smoothstep(57.,116.,-q.y)*
+            (1.-smoothstep(200.,269.,-q.y));
+          float portraitSkin=max(nosePlane,cheekPlane);
+          // sampleBlend is the interpolation of the two dot styles, not
+          // the area they cover. After the diameter cap, dot coverage
+          // declines with inverse projected area. Leave the uncovered
+          // fraction lit, including the gaps between the two patterns.
+          float footprint=min(1.,size/(2.6*density));
+          float transition=sampleBlend*(1.-sampleBlend);
+          float area=sampleBlend*footprint*footprint;
+          float missing=sampleBlend-area+.32*transition*nosePlane;
+          float coveredArea=max(0.,sampleBlend-portraitSkin*missing);
+          gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.063),coveredArea);
+        #else
         // Replace the underlying grain only where the attached samples
         // carry the source image. Keep writing depth behind the glasses.
         gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.063),sampleBlend);
+        #endif
         ${pass === "constant" ? "gl_FragColor.rgb=vec3(.063);" : ""}
         ${pass === "solid" ? "gl_FragColor=vec4(vec3(.5),1.);" : ""}
         ${pass === "unlit" ? "gl_FragColor.rgb=mix(ink,vec3(.063),cover);" : ""}
