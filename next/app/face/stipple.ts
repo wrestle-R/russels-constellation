@@ -1,4 +1,5 @@
 import type { DiagnosticPass } from "./particles";
+import { restoreContactColor } from "./contact";
 import { coverageShader, pigmentShader, pointShare, skinResponse } from "./particles";
 import * as THREE from "three";
 
@@ -101,6 +102,7 @@ export function stipple(
     lens = mesh.name === "Amber_lenses";
   const audio = mesh.userData.part === "headphones";
   const glasses = mesh.userData.part === "glasses";
+  if (mesh.name === "Head" && !pass) restoreContactColor(mesh.geometry);
   return new THREE.ShaderMaterial({
     vertexColors: true,
     defines: {
