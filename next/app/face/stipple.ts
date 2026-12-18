@@ -1042,6 +1042,8 @@ export function stipple(
           gl_FragColor.rgb=mix(gl_FragColor.rgb,diffuseTone,solid*resolvedGrain);
         #endif
         #if defined(SCALP) && defined(SURFACE_SAMPLES)
+          // As the mesh takes over from the photo, carry the same warm
+          // highlight across the bridge and brow into the temples.
           float nosePlane=smoothstep(349.,435.,q.z)*
             (1.-smoothstep(29.,94.,abs(q.x-7.)))*
             (1.-smoothstep(142.,201.,-q.y));
@@ -1050,7 +1052,12 @@ export function stipple(
             smoothstep(177.,302.,q.z)*smoothstep(57.,116.,-q.y)*
             (1.-smoothstep(200.,269.,-q.y));
           float portraitSkin=max(nosePlane,cheekPlane);
-          vec3 skinRGB=gl_FragColor.rgb;
+          float browPlane=smoothstep(48.,108.,q.y)*(1.-smoothstep(208.,282.,q.y))*
+            smoothstep(106.,256.,q.z);
+          float templePlane=smoothstep(174.,254.,abs(q.x-7.))*smoothstep(48.,178.,q.z)*
+            (1.-smoothstep(96.,209.,abs(q.y)));
+          float chromaWeight=max(.72*nosePlane,max(.52*browPlane,.38*templePlane));
+          vec3 skinRGB=skinChroma(gl_FragColor.rgb,chromaWeight);
           // Stop changing diffuse gain when the projected sample blend
           // finishes. The grain can still change scale beyond this point.
           float resolvedSkin=smoothstep(1.,1.42,2.6*density/size);

@@ -105,6 +105,15 @@ export type DiagnosticPass = "constant" | "unlit" | "solid" | null;
 // Keep the same soft highlight curve as the projected dots give way to
 // surface grain. The cheek and brow masks stop short of the glasses.
 export const skinResponse = `
+      // The source dots can clip to white while the underlying grain
+      // still has colour. Give both the same warm highlight shoulder.
+      vec3 skinChroma(vec3 rgb, float strength) {
+        const vec3 luma=vec3(.299,.587,.114);
+        float y=dot(rgb,luma);
+        vec3 tint=mix(vec3(1.,.746,.574),vec3(1.,.89,.785),smoothstep(.38,.92,y));
+        vec3 target=tint*min(1.,y/dot(tint,luma));
+        return mix(rgb,target,strength*smoothstep(.075,.24,y));
+      }
       vec3 finishSkin(vec3 c, vec3 p) {
         float face=smoothstep(156.,288.,p.z)*(1.-smoothstep(252.,322.,abs(p.x)));
         float brow=smoothstep(64.,115.,p.y)*(1.-smoothstep(210.,303.,p.y));
@@ -302,6 +311,11 @@ export function createParticles(
         opacity*=mix(${pointShare},1.,rim*(1.-smoothstep(419.,448.,q.z)));
         shade=finishSkin(shade,q);
         shade=mix(shade,pow(pigment.rgb*detail.z,vec3(.9))*1.3,nativeWeight);
+        // Below the bridge, the tip projects in front of the lenses.
+        // Keep the coating, frame and eye samples outside the correction.
+        float tip=smoothstep(424.,453.,q.z)*smoothstep(48.,78.,-q.y)*
+          (1.-smoothstep(26.,64.,abs(q.x-7.)));
+        shade=skinChroma(shade,.72*tip);
         opacity=mix(opacity,keep,nativeWeight);
         // Resolve bright, oversampled flecks over a wider footprint. Keep
         // integrated opacity stable as the sprite spans more pixels.
